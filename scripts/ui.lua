@@ -390,6 +390,11 @@ end
 local nativeMenuVisibleCached = false
 local lastNatCheck = -10.0
 local function isNativeMenuVisibleFast()
+    local curW = puppet.getWorld()
+    if not curW then injectedMenu = nil; return false end
+    if injectedMenu and injectedMenu.worldAddr ~= objAddr(curW) then
+        injectedMenu = nil
+    end
     if injectedMenu and injectedMenu.widget then
         local ok, inVP = pcall(function() return isObj(injectedMenu.widget) and injectedMenu.widget:IsInViewport() end)
         if ok and inVP then
@@ -529,7 +534,7 @@ local function tryInjectIntoNativeMenu()
     end
 
     if okAdd then
-        injectedMenu = { widget = m, widgetAddr = objAddr(m), entryBtn = entry, entryText = tb, wasPressed = false, isStart = isStart }
+        injectedMenu = { widget = m, widgetAddr = objAddr(m), worldAddr = objAddr(puppet.getWorld()), entryBtn = entry, entryText = tb, wasPressed = false, isStart = isStart }
         ipc.log("Injected native Hello Neighbor 'BODKA ONLINE' button into " .. (isStart and "Main Menu!" or "Pause Menu!"))
         return true
     end
@@ -726,6 +731,14 @@ local function rebuildScreen(netState, prof)
     end
     ensureLookAssets()
 
+    if screen == "JOIN" or screen == "NAME" then
+        if isObj(activeTextBox) then
+            pcall(function()
+                local curTxt = activeTextBox:GetText():ToString()
+                if curTxt and curTxt ~= "" then typedText = curTxt end
+            end)
+        end
+    end
     pcall(function() ov.canvas:ClearChildren() end)
     buttons = {}
     activeTextBox = nil
@@ -1274,6 +1287,14 @@ local lastToggleAt = 0
 
 function M.tickMenu(netState, prof, callbacks)
     local now = os.clock()
+    local curW = puppet.getWorld()
+    if not curW then
+        injectedMenu = nil
+        return
+    end
+    if injectedMenu and injectedMenu.worldAddr ~= objAddr(curW) then
+        injectedMenu = nil
+    end
 
     -- Periodically inject into native Start / Pause menu ONLY every 1.5s when not already injected (zero gameplay hitch!)
     if (not menuOpen) and (now - lastMenuScan >= 1.5) then
@@ -1608,6 +1629,9 @@ function M.onWorldChanged()
     hudToastText = nil
     tagPool = {}
     injectedMenu = nil
+    Look.styleOwner = nil
+    Look.selectStyle = nil
+    Look.normalStyle = nil
     cursorForcedByUs = false
     menuCursorForced = false
     lastStyledSel = -1

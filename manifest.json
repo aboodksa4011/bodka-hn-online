@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "1.1.5",
-    "notes":  "CRITICAL FIX: Chunk-1 (\u003e65536 UObjects) isObj fix so HUD, menus \u0026 3D friend puppets work 100% inside Act1/2/3/Finale + 2-phase mod self-test diagnostics + EditableTextBox M-key fix"
+    "version":  "1.1.6",
+    "notes":  "Crash-proof OpenLevel transition guard (fixes UE4SS 0xC0000005 crash when starting Act1 with friends) + strict World/PC validation + instant zero-delay room join"
 }

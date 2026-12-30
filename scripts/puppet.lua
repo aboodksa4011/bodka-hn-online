@@ -78,9 +78,16 @@ local function objAddr(o)
     return (ok and a) or 0
 end
 
--- Chunk-1 safe UObject liveness check!
--- In Hello Neighbor (UE 4.20) with UE4SS v3.0.1 + bUseUObjectArrayCache=false,
--- UE4SS :IsValid() falsely returns false for live newly-created objects past 65,536 objects (inside Act1/2/3!).
+-- Strict UE4SS validity check (ALWAYS used for World & PlayerController so dying worlds during OpenLevel return nil IMMEDIATELY!)
+local function isStrictValid(o)
+    if not o then return false end
+    local okA, addr = pcall(function() return o:GetAddress() end)
+    if (not okA) or (not addr) or addr == 0 then return false end
+    local okV, v = pcall(function() return o:IsValid() end)
+    return okV and v == true
+end
+
+-- Chunk-1 safe UObject liveness check (for newly created widgets, actors & components past 65,536 objects inside Act1/2/3!)
 local function isValidObj(o)
     if not o then return false end
     local okA, addr = pcall(function() return o:GetAddress() end)
@@ -92,6 +99,7 @@ local function isValidObj(o)
 end
 
 M.isObj = isValidObj
+M.isStrict = isStrictValid
 M.objAddr = objAddr
 
 function M.loadAsset(path)
@@ -118,11 +126,11 @@ function M.gameplayStatics()
     return M.loadAsset("/Script/Engine.Default__GameplayStatics")
 end
 
--- Zero-overhead cached PlayerController (never scans GUObjectArray every frame!)
+-- Zero-overhead cached PlayerController (strict IsValid so dying worlds during OpenLevel are NEVER touched!)
 function M.getPlayerController(forceNow)
-    if isValidObj(cachedPC) then
+    if isStrictValid(cachedPC) then
         local ok, pl = pcall(function() return cachedPC.Player end)
-        if ok and isValidObj(pl) then
+        if ok and isStrictValid(pl) then
             return cachedPC
         end
     end
@@ -136,9 +144,9 @@ function M.getPlayerController(forceNow)
     local pcs = FindAllOf("PlayerController")
     if not pcs then return nil end
     for _, pc in ipairs(pcs) do
-        if isValidObj(pc) then
+        if isStrictValid(pc) then
             local ok, pl = pcall(function() return pc.Player end)
-            if ok and isValidObj(pl) then
+            if ok and isStrictValid(pl) then
                 cachedPC = pc
                 return pc
             end
@@ -148,11 +156,11 @@ function M.getPlayerController(forceNow)
 end
 
 function M.getWorld(forceNow)
-    if isValidObj(cachedWorld) then return cachedWorld end
+    if isStrictValid(cachedWorld) then return cachedWorld end
     local pc = M.getPlayerController(forceNow)
     if not pc then return nil end
     local ok, w = pcall(function() return pc:GetWorld() end)
-    if ok and isValidObj(w) then
+    if ok and isStrictValid(w) then
         cachedWorld = w
         return w
     end
@@ -163,7 +171,7 @@ local lastWorldCheck = 0
 local lastKnownWorldName = "Menu"
 function M.getWorldName()
     local now = os.clock()
-    if isValidObj(cachedWorld) and (now - lastWorldCheck < 0.4) then
+    if isStrictValid(cachedWorld) and (now - lastWorldCheck < 0.4) then
         return lastKnownWorldName
     end
     lastWorldCheck = now
@@ -174,7 +182,7 @@ function M.getWorldName()
         return "Menu"
     end
     local ok, w = pcall(function() return pc:GetWorld() end)
-    if not ok or not isValidObj(w) then
+    if not ok or not isStrictValid(w) then
         cachedWorld = nil
         lastKnownWorldName = "Menu"
         return "Menu"
@@ -189,6 +197,8 @@ function M.getWorldName()
 end
 
 function M.localPlayer()
+    local w = M.getWorld()
+    if not w then cachedPawn = nil; return nil end
     if isValidObj(cachedPawn) then return cachedPawn end
     local pc = M.getPlayerController()
     if not pc then return nil end
@@ -203,6 +213,8 @@ function M.localPlayer()
 end
 
 function M.camera()
+    local w = M.getWorld()
+    if not w then cachedCamMgr = nil; return nil end
     if not isValidObj(cachedCamMgr) then
         local pc = M.getPlayerController()
         if not pc then return nil end
@@ -308,12 +320,13 @@ end
 -- Open a Hello Neighbor Act cleanly
 function M.openStage(mapName)
     local gs = M.gameplayStatics()
-    local w = M.getWorld()
+    local w = M.getWorld(true)
     if not gs or not w or not mapName or mapName == "" then return false end
     ipc.log("Opening stage: " .. mapName)
     local ok, err = pcall(function()
         gs:OpenLevel(w, FName(mapName), true, "")
     end)
+    M.invalidateCache()
     if not ok then
         ipc.log("OpenLevel failed: " .. tostring(err))
         return false

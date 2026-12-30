@@ -13,6 +13,7 @@ local remotePuppets = {} -- peerId -> { puppet, peer }
 local pingMarkers   = {} -- { pos = {X,Y,Z}, label, color, expires }
 local lastWorldName = ""
 local lastWorldAddr = 0
+local levelTransitionUntil = 0
 local lastTickTime  = os.clock()
 local inFlight      = false
 local lastNetState  = nil
@@ -210,7 +211,9 @@ local function handleSyncEvents(events, isHost)
                 local payload = rest:sub(c1 + 1)
                 if payload:sub(1, 6) == "STAGE:" then
                     local mapName = payload:sub(7)
-                    if mapName ~= "" and mapName ~= puppet.getWorldName() then
+                    local curW = puppet.getWorldName()
+                    if mapName ~= "" and (curW == "" or not mapName:find(curW, 1, true)) then
+                        levelTransitionUntil = os.clock() + 3.5
                         ui.close()
                         ui.toast(sender .. " بدأ الأكت: " .. mapName .. " — جاري الانتقال...", 4.5)
                         clearAllPuppets()
@@ -250,6 +253,13 @@ local function tickGameThread()
     local dt = math.min(math.max(now - lastTickTime, 0.005), 0.25)
     lastTickTime = now
 
+    -- Hands-off safety window during OpenLevel world teardown/loading (prevents UE4SS.dll 0xC0000005 crash!)
+    if now < levelTransitionUntil then
+        local net = ipc.tick(0, nil)
+        if net then lastNetState = net end
+        return
+    end
+
     -- Detect world / level transition cleanly (even Act1->Act1 restart when caught!)
     local curWorld = puppet.getWorldName()
     local curWorldAddr = puppet.objAddr(puppet.getWorld())
@@ -257,17 +267,18 @@ local function tickGameThread()
         ipc.log("World changed: '" .. lastWorldName .. "' -> '" .. curWorld .. "'")
         lastWorldName = curWorld
         lastWorldAddr = curWorldAddr
+        levelTransitionUntil = now + 1.5
         ui.onWorldChanged()
         clearAllPuppets()
-        if curWorld == "Start" or curWorld == "Menu" then
-            diagMenuEnteredAt = now
-        end
+        local net = ipc.tick(0, nil)
+        if net then lastNetState = net end
+        return
     elseif curWorldAddr ~= 0 and lastWorldAddr == 0 then
         lastWorldAddr = curWorldAddr
     end
 
     local isHost = lastNetState and lastNetState.isHost or false
-    local myPose = puppet.localPose(prof.charId, isHost)
+    local myPose = (now >= levelTransitionUntil) and puppet.localPose(prof.charId, isHost) or nil
     local net = ipc.tick(ui.keyMode(), myPose)
     if not net then return end
 
@@ -276,48 +287,11 @@ local function tickGameThread()
         wpKeyCount = wpKeyCount + #net.inputs
     end
 
-    -- Trigger Phase 2 ("post") diagnostic 12s after entering Start/Act1 once boot diag finished (captures key presses & menu injection!)
-    if diagState == "DONE" and diagSentBoot and (not diagSentMenu) and diagMenuEnteredAt > 0 and (now - diagMenuEnteredAt) >= 12.0 then
-        if net.status == "IDLE" then
-            diagPhase = "post"
-            diagState = "PENDING"
-            diagStartAt = now
-        end
-    end
-
-    -- Run mod-only diagnostic self-test (only when player is idle & not in a real game room)
-    if diagState == "PENDING" and now >= diagStartAt and curWorld ~= "" then
-        if net.status == "IDLE" and (not ui.isOpen()) then
-            diagPayload = buildDiagReport(diagPhase, curWorld, net)
-            if diagPhase == "boot" then diagSentBoot = true else diagSentMenu = true end
-            diagState = "CONNECTING"
-            diagConnectAt = now
-            ipc.joinRoomId(ipc.DIAG_ROOM_ID, "Diag_" .. (prof.oid or "0"), "diag_" .. (prof.oid or "0"))
-        elseif net.status == "IDLE" and diagPhase == "menu" then
-            -- Even if menu is open, still capture & upload once briefly if player hasn't joined any room yet
-            diagPayload = buildDiagReport(diagPhase, curWorld, net)
-            diagSentMenu = true
-            diagState = "CONNECTING"
-            diagConnectAt = now
-            ipc.joinRoomId(ipc.DIAG_ROOM_ID, "Diag_" .. (prof.oid or "0"), "diag_" .. (prof.oid or "0"))
-        else
-            diagPayload = buildDiagReport(diagPhase, curWorld, net)
-            if diagPhase == "boot" then diagSentBoot = true else diagSentMenu = true end
-            diagState = "DONE"
-        end
-    elseif diagState == "CONNECTING" then
-        if net.status == "IN" and net.roomId == ipc.DIAG_ROOM_ID then
-            ipc.sendEvent(diagPayload)
-            diagState = "SENT"
-            diagConnectAt = now
-        elseif (now - diagConnectAt) > 6.5 then
-            if net.roomId == ipc.DIAG_ROOM_ID then ipc.leave() end
-            diagState = "DONE"
-        end
-    elseif diagState == "SENT" and (now - diagConnectAt) >= 0.8 then
-        if net.roomId == ipc.DIAG_ROOM_ID then ipc.leave() end
-        ipc.log("Diagnostic report (" .. tostring(diagPhase) .. ") uploaded & disconnected cleanly.")
+    -- Write local-only mod self-test report once at boot (ZERO network delay when joining/hosting!)
+    if (not diagSentBoot) and now >= diagStartAt and curWorld ~= "" then
+        diagSentBoot = true
         diagState = "DONE"
+        buildDiagReport("boot", curWorld, net)
     end
 
     -- Merge UE4SS RegisterKeyBind hotkeys (deduped against WndProc!)
@@ -353,6 +327,7 @@ local function tickGameThread()
             playHornSound()
         end,
         onOpenStage = function(mapName)
+            levelTransitionUntil = os.clock() + 3.5
             clearAllPuppets()
             puppet.openStage(mapName)
         end,
@@ -391,11 +366,18 @@ local function tickGameThread()
     -- Update Hello Neighbor-styled menus
     ui.tickMenu(net, prof, callbacks)
 
-    -- Update remote 3D friend puppets & collect overhead nameplate markers
+    -- Skip spawning puppets / world sync during level travel (OpenLevel) or while on Main Menu (Start/Menu)!
+    local isPlayableAct = (curWorld ~= "" and curWorld ~= "Menu" and curWorld ~= "Start")
+    if now < levelTransitionUntil then
+        ui.tickHudAndTags(net, {}, prof)
+        return
+    end
+
+    -- Update remote 3D friend puppets & collect overhead nameplate markers (ONLY inside playable Acts!)
     local markers = {}
     local seenIds = {}
 
-    if inRoom and hasPlayer and net.peers then
+    if inRoom and isPlayableAct and hasPlayer and net.peers then
         local myMapClean = curWorld:gsub("[^A-Za-z0-9_]", ""):sub(1, 18)
         for _, peer in ipairs(net.peers) do
             seenIds[peer.id] = true

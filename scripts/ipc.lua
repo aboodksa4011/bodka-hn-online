@@ -124,7 +124,7 @@ function M.checkUpdate()
     return rawCmd("UPDATE")
 end
 
-M.MOD_VERSION = "1.1.4"
+M.MOD_VERSION = "1.1.5"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)

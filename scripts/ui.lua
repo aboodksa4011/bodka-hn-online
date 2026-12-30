@@ -2,6 +2,7 @@
 local ipc    = require("ipc")
 local puppet = require("puppet")
 local M = {}
+local isObj = puppet.isObj
 
 local WHITE  = { R = 1.0,  G = 1.0,  B = 1.0,  A = 1.0 }
 local BLACK  = { R = 0.05, G = 0.05, B = 0.05, A = 1.0 }
@@ -26,9 +27,9 @@ end
 local function makeWidgetObj(tree, classPath)
     local gs = puppet.gameplayStatics()
     local cls = StaticFindObject(classPath)
-    if not gs or not cls or not cls:IsValid() or not tree or not tree:IsValid() then return nil end
+    if not gs or not isObj(cls) or not isObj(tree) then return nil end
     local ok, obj = pcall(function() return gs:SpawnObject(cls, tree) end)
-    if ok and obj and obj:IsValid() then return obj end
+    if ok and isObj(obj) then return obj end
     return nil
 end
 
@@ -52,26 +53,27 @@ end
 
 -- Create a standalone LevelSequenceBurnIn UserWidget overlay with a root CanvasPanel
 local lastOvErr = "none"
+local lastOvLogAt = -10.0
 local function createOverlay(zOrder)
     local w = puppet.getWorld(true)
     local pc = puppet.getPlayerController(true)
     local wbl = puppet.loadAsset("/Script/UMG.Default__WidgetBlueprintLibrary")
     local cls = StaticFindObject("/Script/LevelSequence.LevelSequenceBurnIn")
-    if not w or not pc or not wbl or not cls or not cls:IsValid() then
-        lastOvErr = string.format("w=%d_pc=%d_wbl=%d_cls=%d", w and 1 or 0, pc and 1 or 0, wbl and 1 or 0, (cls and cls:IsValid()) and 1 or 0)
-        ipc.log("createOverlay skipped: " .. lastOvErr)
+    if not isObj(w) or not isObj(pc) or not isObj(wbl) or not isObj(cls) then
+        lastOvErr = string.format("w=%d_pc=%d_wbl=%d_cls=%d", isObj(w) and 1 or 0, isObj(pc) and 1 or 0, isObj(wbl) and 1 or 0, isObj(cls) and 1 or 0)
+        local now = os.clock(); if now - lastOvLogAt >= 2.0 then lastOvLogAt = now; ipc.log("createOverlay skipped: " .. lastOvErr) end
         return nil
     end
 
     local ok, widget = pcall(function() return wbl:Create(w, cls, pc) end)
-    if not ok or not widget or not widget:IsValid() then
+    if not ok or not isObj(widget) then
         lastOvErr = "CreateFail:" .. tostring(widget):sub(1, 36)
-        ipc.log("createOverlay WidgetBlueprintLibrary:Create failed: " .. tostring(widget))
+        local now = os.clock(); if now - lastOvLogAt >= 2.0 then lastOvLogAt = now; ipc.log("createOverlay WidgetBlueprintLibrary:Create failed: " .. tostring(widget)) end
         return nil
     end
 
     local okT, tree = pcall(function() return widget.WidgetTree end)
-    if not okT or not tree or not tree:IsValid() then
+    if not okT or not isObj(tree) then
         lastOvErr = "NoWidgetTree"
         ipc.log("createOverlay missing WidgetTree")
         return nil
@@ -98,8 +100,7 @@ local function isOverlayAlive(ov)
     if not ov or not ov.widget or not ov.canvas then return false end
     local w = puppet.getWorld()
     if not w or ov.worldAddr ~= objAddr(w) then return false end
-    local ok, v = pcall(function() return ov.widget:IsValid() and ov.canvas:IsValid() end)
-    return ok and v == true
+    return isObj(ov.widget) and isObj(ov.canvas)
 end
 
 -- Cached Hello Neighbor visual look (font + button styles + textures)
@@ -116,7 +117,7 @@ local Look = {
 
 local function isStyleOwnerAlive()
     if not Look.styleOwner then return false end
-    local ok, v = pcall(function() return Look.styleOwner:IsValid() end)
+    local ok, v = true, isObj(Look.styleOwner)
     if not (ok and v) then
         Look.styleOwner = nil
         Look.selectStyle = nil
@@ -127,19 +128,19 @@ local function isStyleOwnerAlive()
 end
 
 local function ensureLookAssets()
-    if not Look.normalFont or not Look.normalFont:IsValid() then
+    if not isObj(Look.normalFont) then
         Look.normalFont = puppet.loadAsset("/Game/Fonts/NormalFont.NormalFont")
     end
-    if not Look.texBack1 or not Look.texBack1:IsValid() then
+    if not isObj(Look.texBack1) then
         Look.texBack1 = puppet.loadAsset("/Game/UMG/Images/Back1.Back1")
     end
-    if not Look.texBack2 or not Look.texBack2:IsValid() then
+    if not isObj(Look.texBack2) then
         Look.texBack2 = puppet.loadAsset("/Game/UMG/Images/Back2.Back2")
     end
-    if not Look.texBackText or not Look.texBackText:IsValid() then
+    if not isObj(Look.texBackText) then
         Look.texBackText = puppet.loadAsset("/Game/UMG/Images/BackText_1.BackText_1")
     end
-    if not Look.texBackBtn or not Look.texBackBtn:IsValid() then
+    if not isObj(Look.texBackBtn) then
         Look.texBackBtn = puppet.loadAsset("/Game/UMG/Images/BackButton_1.BackButton_1")
     end
 end
@@ -219,11 +220,11 @@ end
 
 local function applyFont(tb, sizePx)
     ensureLookAssets()
-    if not tb or not tb:IsValid() then return end
+    if not isObj(tb) then return end
     local sz = math.max(14, math.floor(sizePx))
     pcall(function()
         -- Mutate live Font UProperty directly (verified font=NormalFont tf=Default sz=sz!)
-        if Look.normalFont and Look.normalFont:IsValid() then
+        if isObj(Look.normalFont) then
             tb.Font.FontObject = Look.normalFont
             tb.Font.TypefaceFontName = FName("Default")
         end
@@ -233,7 +234,7 @@ end
 
 local function applyTextColor(tb, color)
     local c = color or WHITE
-    if not tb or not tb:IsValid() then return end
+    if not isObj(tb) then return end
     -- Always pass a plain Lua table (NOT a UScriptStruct userdata, which zeroed Alpha to 0.00!)
     pcall(function()
         tb:SetColorAndOpacity({
@@ -270,7 +271,7 @@ local function makeText(tree, str, sizePx, color)
         pcall(function() got = tb:GetText():ToString() end)
         local fnm, tfm, fsz, colR, colA = "?", "?", -1, -1, -1
         pcall(function()
-            if tb.Font.FontObject and tb.Font.FontObject:IsValid() then fnm = tb.Font.FontObject:GetFName():ToString() end
+            if isObj(tb.Font.FontObject) then fnm = tb.Font.FontObject:GetFName():ToString() end
             tfm = tb.Font.TypefaceFontName:ToString()
             fsz = tb.Font.Size
             colR = tb.ColorAndOpacity.SpecifiedColor.R
@@ -284,7 +285,7 @@ end
 
 local function addToCanvas(canvas, widget, x, y, w, h, alignX, alignY)
     local ok, slot = pcall(function() return canvas:AddChildToCanvas(widget) end)
-    if not ok or not slot or not slot:IsValid() then return nil end
+    if not ok or not isObj(slot) then return nil end
     pcall(function()
         slot:SetPosition({ X = x, Y = y })
         if alignX or alignY then
@@ -304,7 +305,7 @@ local function addImage(tree, canvas, tex, x, y, w, h, tint)
     local img = makeWidgetObj(tree, "/Script/UMG.Image")
     if not img then return nil end
     pcall(function()
-        if tex and tex:IsValid() then
+        if isObj(tex) then
             img:SetBrushFromTexture(tex, false)
         end
         img:SetColorAndOpacity(tint or WHITE)
@@ -315,17 +316,17 @@ local function addImage(tree, canvas, tex, x, y, w, h, tint)
 end
 
 local function styleButton(btn, selected, enabled, tb, bgImg)
-    if not btn or not btn:IsValid() then return end
+    if not isObj(btn) then return end
     -- Keep UButton background completely transparent; draw Hello Neighbor's BackButton_1 Image behind selected row!
     pcall(function()
         btn:SetBackgroundColor({ R = 0.0, G = 0.0, B = 0.0, A = 0.0 })
     end)
-    if bgImg and bgImg:IsValid() then
+    if isObj(bgImg) then
         pcall(function()
             bgImg:SetVisibility(selected and 3 or 1) -- HitTestInvisible when selected, Collapsed when not
         end)
     end
-    if tb and tb:IsValid() then
+    if isObj(tb) then
         if not enabled then
             applyTextColor(tb, GREY)
         elseif selected then
@@ -348,7 +349,7 @@ local function addButton(tree, canvas, x, y, w, h, labelStr, fontSize, enabled)
     if not tb then return nil end
     pcall(function()
         local sl = btn:AddChild(tb)
-        if sl and sl:IsValid() then
+        if isObj(sl) then
             sl:SetHorizontalAlignment(1) -- Left
             sl:SetVerticalAlignment(2)   -- Center
             sl:SetPadding({ Left = math.floor(w * 0.06), Top = 0, Right = 12, Bottom = 0 })
@@ -371,7 +372,7 @@ local function findVisibleNativeMenu()
         local list = FindAllOf(clsName)
         if list then
             for _, m in ipairs(list) do
-                if m and m:IsValid() then
+                if isObj(m) then
                     local okN, fn = pcall(function() return m:GetFullName() end)
                     if okN and fn and not fn:find("Default__") and not fn:find("WidgetArchetype") then
                         local okV, inVP = pcall(function() return m:IsInViewport() end)
@@ -390,7 +391,7 @@ local nativeMenuVisibleCached = false
 local lastNatCheck = -10.0
 local function isNativeMenuVisibleFast()
     if injectedMenu and injectedMenu.widget then
-        local ok, inVP = pcall(function() return injectedMenu.widget:IsValid() and injectedMenu.widget:IsInViewport() end)
+        local ok, inVP = pcall(function() return isObj(injectedMenu.widget) and injectedMenu.widget:IsInViewport() end)
         if ok and inVP then
             nativeMenuVisibleCached = true
             return true
@@ -411,7 +412,7 @@ local function tryInjectIntoNativeMenu()
     end
 
     if injectedMenu and injectedMenu.widgetAddr == objAddr(m) then
-        local okV, alive = pcall(function() return injectedMenu.entryBtn and injectedMenu.entryBtn:IsValid() end)
+        local okV, alive = true, isObj(injectedMenu.entryBtn)
         if okV and alive then return true end
     end
 
@@ -420,7 +421,7 @@ local function tryInjectIntoNativeMenu()
         Look.styleOwner = m
         if m.SelectStyleShort then Look.selectStyle = m.SelectStyleShort end
         if m.UnSelectStyleShort then Look.normalStyle = m.UnSelectStyleShort end
-        if (not Look.normalStyle) and m.BT_Settings and m.BT_Settings:IsValid() then
+        if (not Look.normalStyle) and isObj(m.BT_Settings) then
             Look.normalStyle = m.BT_Settings.WidgetStyle
         end
     end)
@@ -428,7 +429,7 @@ local function tryInjectIntoNativeMenu()
     local okTree, tree = pcall(function() return m.WidgetTree end)
     local okList, vbox = pcall(function() return m.StartMenu end)
     local okSet, btSet = pcall(function() return m.BT_Settings end)
-    if not (okTree and tree and tree:IsValid() and okList and vbox and vbox:IsValid() and okSet and btSet and btSet:IsValid()) then
+    if not (okTree and isObj(tree) and okList and isObj(vbox) and okSet and isObj(btSet)) then
         return false
     end
 
@@ -440,7 +441,7 @@ local function tryInjectIntoNativeMenu()
     -- Clone BT_Settings font size cleanly
     local refSize = 32
     pcall(function()
-        if m.TB_Settings and m.TB_Settings:IsValid() then
+        if isObj(m.TB_Settings) then
             local s = m.TB_Settings.Font.Size
             if s and s > 10 then refSize = s end
         end
@@ -458,12 +459,12 @@ local function tryInjectIntoNativeMenu()
 
     local okAdd, errAdd = pcall(function()
         local innerSlot = entry:AddChild(tb)
-        if innerSlot and innerSlot:IsValid() then
+        if isObj(innerSlot) then
             pcall(function() innerSlot:SetHorizontalAlignment(1) end)
             pcall(function() innerSlot:SetVerticalAlignment(2) end)
             pcall(function()
                 local setChild = btSet:GetChildAt(0)
-                if setChild and setChild:IsValid() and setChild.Slot and setChild.Slot:IsValid() then
+                if isObj(setChild) and isObj(setChild.Slot) then
                     innerSlot:SetPadding(copyMargin(setChild.Slot.Padding))
                     innerSlot:SetHorizontalAlignment(setChild.Slot.HorizontalAlignment)
                     innerSlot:SetVerticalAlignment(setChild.Slot.VerticalAlignment)
@@ -481,7 +482,7 @@ local function tryInjectIntoNativeMenu()
         local btSetAddr = objAddr(btSet)
         for i = 0, cnt - 1 do
             local ch = vbox:GetChildAt(i)
-            if ch and ch:IsValid() then
+            if isObj(ch) then
                 children[#children + 1] = ch
                 if objAddr(ch) == btSetAddr then insertIdx = #children end
                 local chName = ch:GetFullName() or ""
@@ -508,7 +509,7 @@ local function tryInjectIntoNativeMenu()
             end
             local slNew = vbox:AddChild(entry)
             pcall(function()
-                if slNew and slNew:IsValid() and btSet.Slot and btSet.Slot:IsValid() then
+                if isObj(slNew) and isObj(btSet.Slot) then
                     slNew:SetPadding(copyMargin(btSet.Slot.Padding))
                     slNew:SetHorizontalAlignment(btSet.Slot.HorizontalAlignment)
                     slNew:SetVerticalAlignment(btSet.Slot.VerticalAlignment)
@@ -562,20 +563,20 @@ local function lockMenuInput(enable)
         if pc then pcall(function() pc.bShowMouseCursor = true end) end
         -- Hide the ENTIRE underlying native Hello Neighbor menu so it can NEVER steal keyboard arrows/typing!
         local nat = findVisibleNativeMenu()
-        if nat and nat:IsValid() then
+        if isObj(nat) then
             hiddenNativeMenu = nat
             pcall(function() nat:SetVisibility(1) end) -- Collapsed
         end
         -- Use GameAndUIEx focused on our overlay/textbox (never deadlocks input even on UE 4.20!)
         if pc and wbl and isOverlayAlive(menuOv) then
-            local focusW = (activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid()) and activeTextBox or menuOv.widget
+            local focusW = isObj(activeTextBox) and activeTextBox or menuOv.widget
             pcall(function() wbl:SetInputMode_GameAndUIEx(pc, focusW, 0, false) end)
         end
     else
         -- Restore underlying Hello Neighbor menu if we hid it!
         if hiddenNativeMenu then
             pcall(function()
-                if hiddenNativeMenu:IsValid() then
+                if isObj(hiddenNativeMenu) then
                     hiddenNativeMenu:SetVisibility(0) -- Visible
                     if pc and wbl then
                         wbl:SetInputMode_GameAndUIEx(pc, hiddenNativeMenu, 0, false)
@@ -622,12 +623,12 @@ end
 function M.getDiagInfo()
     local vw, vh = getViewportScaledSize()
     local nat = findVisibleNativeMenu()
-    local injOk = (injectedMenu ~= nil and injectedMenu.entryBtn ~= nil and pcall(function() return injectedMenu.entryBtn:IsValid() end))
+    local injOk = (injectedMenu ~= nil and isObj(injectedMenu.entryBtn))
     return {
         vp = string.format("%.0fx%.0f", vw, vh),
         natFound = (nat ~= nil),
         natInjected = (injOk == true),
-        fontOk = (Look.normalFont ~= nil and pcall(function() return Look.normalFont:IsValid() end) and Look.normalFont:IsValid()),
+        fontOk = isObj(Look.normalFont),
         ovAlive = isOverlayAlive(menuOv),
         screen = screen,
         openCnt = diagStats.openCnt,
@@ -657,7 +658,7 @@ end
 -- while Enter submits and F8 still toggles!
 function M.keyMode()
     if not (menuOpen and isOverlayAlive(menuOv)) then return 0 end
-    if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+    if isObj(activeTextBox) then
         return 1
     end
     return 2
@@ -774,7 +775,7 @@ local function rebuildScreen(netState, prof)
         local etb = makeWidgetObj(tree, "/Script/UMG.EditableTextBox")
         if etb then
             pcall(function()
-                if Look.normalFont and Look.normalFont:IsValid() then
+                if isObj(Look.normalFont) then
                     etb.WidgetStyle.Font.FontObject = Look.normalFont
                     etb.WidgetStyle.Font.TypefaceFontName = FName("Default")
                 end
@@ -983,7 +984,7 @@ local function rebuildScreen(netState, prof)
     end
     -- Apply GameAndUIEx focus AFTER drawInputBox() created activeTextBox so EditableTextBox gets direct focus!
     lockMenuInput(true)
-    if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+    if isObj(activeTextBox) then
         pcall(function() activeTextBox:SetKeyboardFocus() end)
     end
     diagStats.buildOk = diagStats.buildOk + 1
@@ -1073,7 +1074,7 @@ local function ensureHudOverlay()
     local barText = makeText(tree, "", math.floor(17 * u), WHITE)
     if barBorder and barText then
         pcall(function()
-            if Look.texBack2 and Look.texBack2:IsValid() then barBorder:SetBrushFromTexture(Look.texBack2) end
+            if isObj(Look.texBack2) then barBorder:SetBrushFromTexture(Look.texBack2) end
             barBorder:SetBrushColor({ R = 1.0, G = 1.0, B = 1.0, A = 0.90 })
             barBorder:SetPadding({ Left = math.floor(24 * u), Top = math.floor(7 * u), Right = math.floor(24 * u), Bottom = math.floor(7 * u) })
             barBorder:SetContent(barText)
@@ -1091,7 +1092,7 @@ local function ensureHudOverlay()
     local tText = makeText(tree, "", math.floor(18 * u), GOLD)
     if tBorder and tText then
         pcall(function()
-            if Look.texBack2 and Look.texBack2:IsValid() then tBorder:SetBrushFromTexture(Look.texBack2) end
+            if isObj(Look.texBack2) then tBorder:SetBrushFromTexture(Look.texBack2) end
             tBorder:SetBrushColor({ R = 0.06, G = 0.14, B = 0.10, A = 0.92 })
             tBorder:SetPadding({ Left = math.floor(22 * u), Top = math.floor(6 * u), Right = math.floor(22 * u), Bottom = math.floor(6 * u) })
             tBorder:SetContent(tText)
@@ -1118,7 +1119,7 @@ local function ensureTagSlot(idx)
     local tb = makeText(hudOv.tree, "", math.floor(16 * u), WHITE)
     if not border or not tb then return nil end
     pcall(function()
-        if Look.texBack2 and Look.texBack2:IsValid() then border:SetBrushFromTexture(Look.texBack2) end
+        if isObj(Look.texBack2) then border:SetBrushFromTexture(Look.texBack2) end
         border:SetBrushColor({ R = 1.0, G = 1.0, B = 1.0, A = 0.90 })
         border:SetPadding({ Left = math.floor(12 * u), Top = math.floor(4 * u), Right = math.floor(12 * u), Bottom = math.floor(4 * u) })
         border:SetContent(tb)
@@ -1277,7 +1278,7 @@ function M.tickMenu(netState, prof, callbacks)
     -- Periodically inject into native Start / Pause menu ONLY every 1.5s when not already injected (zero gameplay hitch!)
     if (not menuOpen) and (now - lastMenuScan >= 1.5) then
         lastMenuScan = now
-        if not (injectedMenu and injectedMenu.entryBtn and pcall(function() return injectedMenu.entryBtn:IsValid() end)) then
+        if not (injectedMenu and isObj(injectedMenu.entryBtn)) then
             tryInjectIntoNativeMenu()
         end
     end
@@ -1285,7 +1286,7 @@ function M.tickMenu(netState, prof, callbacks)
     -- Hide native ScreenMenuPause underneath ONLY when our BODKA overlay is genuinely visible on screen!
     if injectedMenu and injectedMenu.widget then
         pcall(function()
-            if injectedMenu.widget:IsValid() and injectedMenu.widget.ScreenMenuPause and injectedMenu.widget.ScreenMenuPause:IsValid() then
+            if isObj(injectedMenu.widget) and isObj(injectedMenu.widget.ScreenMenuPause) then
                 local hideNat = menuOpen and isOverlayAlive(menuOv)
                 injectedMenu.widget.ScreenMenuPause:SetVisibility(hideNat and 1 or 4)
             end
@@ -1295,7 +1296,7 @@ function M.tickMenu(netState, prof, callbacks)
     -- Check mouse hover / click on our injected button in Hello Neighbor's Start/Pause Menu!
     if injectedMenu and (not menuOpen) then
         local okVis, inVP = pcall(function()
-            return injectedMenu.widget and injectedMenu.widget:IsValid() and injectedMenu.widget:IsInViewport()
+            return isObj(injectedMenu.widget) and injectedMenu.widget:IsInViewport()
         end)
         local pc = puppet.getPlayerController()
         if okVis and inVP then
@@ -1306,7 +1307,7 @@ function M.tickMenu(netState, prof, callbacks)
             if pc then pcall(function() pc.bShowMouseCursor = false end) end
         end
         local okH, hovered, pressed = pcall(function()
-            if not injectedMenu.entryBtn:IsValid() then return false, false end
+            if not isObj(injectedMenu.entryBtn) then return false, false end
             return injectedMenu.entryBtn:IsHovered(), injectedMenu.entryBtn:IsPressed()
         end)
         if okH then
@@ -1346,7 +1347,7 @@ function M.tickMenu(netState, prof, callbacks)
         elseif act == "OPEN_NAME" then
             screen = "NAME"; typedText = prof.name or ""; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "SAVE_NAME" then
-            if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+            if isObj(activeTextBox) then
                 pcall(function() typedText = activeTextBox:GetText():ToString() end)
             end
             local clean = (typedText or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -1374,7 +1375,7 @@ function M.tickMenu(netState, prof, callbacks)
         elseif act == "OPEN_JOIN" then
             screen = "JOIN"; typedText = ""; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "DO_JOIN" then
-            if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+            if isObj(activeTextBox) then
                 pcall(function() typedText = activeTextBox:GetText():ToString() end)
             end
             local codeClean = (typedText or ""):gsub("[^A-Za-z0-9%-]", ""):upper()
@@ -1565,7 +1566,7 @@ function M.tickMenu(netState, prof, callbacks)
     -- Mouse hover & click detection on every button in our Online menu!
     for i, b in ipairs(buttons) do
         local okB, hov, prs = pcall(function()
-            if not b.btn:IsValid() then return false, false end
+            if not isObj(b.btn) then return false, false end
             return b.btn:IsHovered(), b.btn:IsPressed()
         end)
         if okB then

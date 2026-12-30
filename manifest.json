@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "1.1.4",
-    "notes":  "2-phase mod self-test diagnostics + WndProc-free arrows/Enter/Esc + EditableTextBox M-key \u0026 GameAndUIEx focus fix"
+    "version":  "1.1.5",
+    "notes":  "CRITICAL FIX: Chunk-1 (\u003e65536 UObjects) isObj fix so HUD, menus \u0026 3D friend puppets work 100% inside Act1/2/3/Finale + 2-phase mod self-test diagnostics + EditableTextBox M-key fix"
 }

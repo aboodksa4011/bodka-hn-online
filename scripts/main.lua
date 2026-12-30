@@ -12,6 +12,7 @@ ipc.log(string.format("Profile loaded: name='%s' charId=%d oid=%s", prof.name, p
 local remotePuppets = {} -- peerId -> { puppet, peer }
 local pingMarkers   = {} -- { pos = {X,Y,Z}, label, color, expires }
 local lastWorldName = ""
+local lastWorldAddr = 0
 local lastTickTime  = os.clock()
 local inFlight      = false
 local lastNetState  = nil
@@ -165,7 +166,7 @@ local function playHornSound()
     if not w or not gs then return false end
     local snd = StaticFindObject("/Game/Sounds/cutscenes/Act3/car_horn.car_horn")
         or StaticFindObject("/Game/Sounds/Human/Footsteps/jump_wood_Cue.jump_wood_Cue")
-    if not snd or not snd:IsValid() then return false end
+    if not puppet.isObj(snd) then return false end
     local ok = pcall(function()
         gs:PlaySound2D(w, snd, 1.0, 1.0, 0.0, nil, nil)
     end)
@@ -249,16 +250,20 @@ local function tickGameThread()
     local dt = math.min(math.max(now - lastTickTime, 0.005), 0.25)
     lastTickTime = now
 
-    -- Detect world / level transition cleanly (close stale menus & reset caches so controls NEVER get stuck!)
+    -- Detect world / level transition cleanly (even Act1->Act1 restart when caught!)
     local curWorld = puppet.getWorldName()
-    if curWorld ~= lastWorldName then
+    local curWorldAddr = puppet.objAddr(puppet.getWorld())
+    if curWorld ~= lastWorldName or (curWorldAddr ~= 0 and lastWorldAddr ~= 0 and curWorldAddr ~= lastWorldAddr) then
         ipc.log("World changed: '" .. lastWorldName .. "' -> '" .. curWorld .. "'")
         lastWorldName = curWorld
+        lastWorldAddr = curWorldAddr
         ui.onWorldChanged()
         clearAllPuppets()
-        if curWorld == "Menu" then
+        if curWorld == "Start" or curWorld == "Menu" then
             diagMenuEnteredAt = now
         end
+    elseif curWorldAddr ~= 0 and lastWorldAddr == 0 then
+        lastWorldAddr = curWorldAddr
     end
 
     local isHost = lastNetState and lastNetState.isHost or false
@@ -271,10 +276,10 @@ local function tickGameThread()
         wpKeyCount = wpKeyCount + #net.inputs
     end
 
-    -- Trigger Phase 2 ("menu") diagnostic 3.5s after entering Main Menu once boot diag finished
-    if diagState == "DONE" and diagSentBoot and (not diagSentMenu) and curWorld == "Menu" and diagMenuEnteredAt > 0 and (now - diagMenuEnteredAt) >= 3.5 then
+    -- Trigger Phase 2 ("post") diagnostic 12s after entering Start/Act1 once boot diag finished (captures key presses & menu injection!)
+    if diagState == "DONE" and diagSentBoot and (not diagSentMenu) and diagMenuEnteredAt > 0 and (now - diagMenuEnteredAt) >= 12.0 then
         if net.status == "IDLE" then
-            diagPhase = "menu"
+            diagPhase = "post"
             diagState = "PENDING"
             diagStartAt = now
         end

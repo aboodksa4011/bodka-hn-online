@@ -72,11 +72,27 @@ function M.invalidateCache()
     lastPCScan = -10.0
 end
 
+local function objAddr(o)
+    if not o then return 0 end
+    local ok, a = pcall(function() return o:GetAddress() end)
+    return (ok and a) or 0
+end
+
+-- Chunk-1 safe UObject liveness check!
+-- In Hello Neighbor (UE 4.20) with UE4SS v3.0.1 + bUseUObjectArrayCache=false,
+-- UE4SS :IsValid() falsely returns false for live newly-created objects past 65,536 objects (inside Act1/2/3!).
 local function isValidObj(o)
     if not o then return false end
-    local ok, v = pcall(function() return o:IsValid() end)
-    return ok and v == true
+    local okA, addr = pcall(function() return o:GetAddress() end)
+    if (not okA) or (not addr) or addr == 0 then return false end
+    local okV, v = pcall(function() return o:IsValid() end)
+    if okV and v == true then return true end
+    local okF, fn = pcall(function() return o:GetFullName() end)
+    return (okF and type(fn) == "string" and #fn > 0 and fn ~= "None")
 end
+
+M.isObj = isValidObj
+M.objAddr = objAddr
 
 function M.loadAsset(path)
     if not path or path == "" then return nil end
@@ -213,7 +229,7 @@ function M.localPose(charId, isHost)
     local half = 88.0
     pcall(function()
         local cap = p.CapsuleComponent
-        if cap and cap:IsValid() then
+        if isValidObj(cap) then
             local h = cap:GetScaledCapsuleHalfHeight()
             if h and h > 10 then half = h end
         end
@@ -238,9 +254,9 @@ function M.localPose(charId, isHost)
 
     pcall(function()
         local mesh = p.Mesh
-        if mesh and mesh:IsValid() then
+        if isValidObj(mesh) then
             local anim = mesh.AnimScriptInstance
-            if anim and anim:IsValid() then
+            if isValidObj(anim) then
                 local okFR, fr = pcall(function() return anim.ForwardRight end)
                 if okFR and fr and fr.X and fr.Y then
                     bx = fr.X
@@ -320,12 +336,26 @@ function M.teleportToFriend(peer)
     return ok
 end
 
--- Spawn a SkeletalMeshActor safely in the current world
+-- Spawn a SkeletalMeshActor safely in the current world (Chunk-1 safe!)
 local function spawnSkeletalActor(x, y, z)
-    local w = M.getWorld()
+    local w = M.getWorld(true)
     local cls = StaticFindObject("/Script/Engine.SkeletalMeshActor")
-    if not w or not cls or not cls:IsValid() then return nil end
+    if not isValidObj(w) or not isValidObj(cls) then return nil end
 
+    -- Primary: UWorld:SpawnActor (verified working in both Start AND Act1/2/3!)
+    local ok2, a2 = pcall(function()
+        return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
+    end)
+    if ok2 and isValidObj(a2) then
+        pcall(function()
+            if isValidObj(a2.SkeletalMeshComponent) then
+                a2.SkeletalMeshComponent.Mobility = 2
+            end
+        end)
+        return a2
+    end
+
+    -- Fallback: GameplayStatics:BeginDeferredActorSpawnFromClass
     local actor = nil
     local ok = pcall(function()
         local gs = M.gameplayStatics()
@@ -335,30 +365,16 @@ local function spawnSkeletalActor(x, y, z)
             Scale3D     = { X = 1.0, Y = 1.0, Z = 1.0 },
         }
         actor = gs:BeginDeferredActorSpawnFromClass(w, cls, tf, 1, nil)
-        if actor and actor:IsValid() then
+        if isValidObj(actor) then
             local comp = actor.SkeletalMeshComponent
-            if comp and comp:IsValid() then
-                pcall(function() comp.Mobility = 2 end) -- Movable
+            if isValidObj(comp) then
+                pcall(function() comp.Mobility = 2 end)
             end
             gs:FinishSpawningActor(actor, tf)
         end
     end)
-
-    if ok and actor and actor:IsValid() then
+    if ok and isValidObj(actor) then
         return actor
-    end
-
-    -- Fallback: UWorld:SpawnActor
-    local ok2, a2 = pcall(function()
-        return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
-    end)
-    if ok2 and a2 and a2:IsValid() then
-        pcall(function()
-            if a2.SkeletalMeshComponent and a2.SkeletalMeshComponent:IsValid() then
-                a2.SkeletalMeshComponent.Mobility = 2
-            end
-        end)
-        return a2
     end
     return nil
 end
@@ -386,7 +402,7 @@ function M.createPuppet(name, pose, charId)
 
     local comp = nil
     pcall(function() comp = body.SkeletalMeshComponent end)
-    if not comp or not comp:IsValid() then
+    if not isValidObj(comp) then
         pcall(function() body:K2_DestroyActor() end)
         return nil
     end
@@ -399,21 +415,23 @@ function M.createPuppet(name, pose, charId)
     end)
 
     local self = setmetatable({
-        name     = name or "Friend",
-        charId   = cid,
-        cfg      = cfg,
-        body     = body,
-        comp     = comp,
-        x        = pose.x or 0,
-        y        = pose.y or 0,
-        z        = pose.z or 0,
-        yaw      = pose.yaw or 0,
-        bx       = pose.bx or 0,
-        by       = pose.by or 0,
-        speed    = 0.0,
-        crouch   = pose.crouch or false,
-        jump     = pose.jump or false,
-        animPath = "",
+        name      = name or "Friend",
+        charId    = cid,
+        cfg       = cfg,
+        body      = body,
+        comp      = comp,
+        worldAddr = objAddr(M.getWorld()),
+        destroyed = false,
+        x         = pose.x or 0,
+        y         = pose.y or 0,
+        z         = pose.z or 0,
+        yaw       = pose.yaw or 0,
+        bx        = pose.bx or 0,
+        by        = pose.by or 0,
+        speed     = 0.0,
+        crouch    = pose.crouch or false,
+        jump      = pose.jump or false,
+        animPath  = "",
     }, Puppet)
 
     self:update(pose, 1.0)
@@ -422,9 +440,10 @@ function M.createPuppet(name, pose, charId)
 end
 
 function Puppet:isAlive()
-    if not self.body then return false end
-    local ok, valid = pcall(function() return self.body:IsValid() and self.comp and self.comp:IsValid() end)
-    return ok and valid == true
+    if self.destroyed or (not self.body) then return false end
+    local w = M.getWorld()
+    if (not w) or self.worldAddr ~= objAddr(w) then return false end
+    return isValidObj(self.body) and isValidObj(self.comp)
 end
 
 function Puppet:headPosition()
@@ -497,7 +516,7 @@ function Puppet:update(to, dt)
     if not self.cfg.sosed and not self.jump then
         pcall(function()
             local inst = self.comp.AnimScriptInstance
-            if inst and inst:IsValid() then
+            if isValidObj(inst) then
                 inst:SetBlendSpaceInput({ X = self.bx, Y = self.by, Z = 0.0 })
             end
         end)
@@ -515,10 +534,12 @@ function Puppet:update(to, dt)
 end
 
 function Puppet:destroy()
+    self.destroyed = true
     if self.body then
-        pcall(function()
-            if self.body:IsValid() then self.body:K2_DestroyActor() end
-        end)
+        local w = M.getWorld()
+        if w and self.worldAddr == objAddr(w) and isValidObj(self.body) then
+            pcall(function() self.body:K2_DestroyActor() end)
+        end
     end
     self.body = nil
     self.comp = nil

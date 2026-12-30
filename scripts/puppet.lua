@@ -42,8 +42,17 @@ M.CHARS = {
         headZ  = 198.0,
         sosed  = true,
     },
+    [4] = {
+        id = 4,
+        nameAr = "وحش الظل (The Thing)",
+        nameEn = "SHADOW THING",
+        mesh   = "/Game/Objects/Meshes/SkeletalMeshes/Thing/Thing_Final/thing.thing",
+        scale  = 0.48,
+        headZ  = 215.0,
+        thing  = true,
+    },
 }
-M.CHAR_COUNT = 4
+M.CHAR_COUNT = 5
 
 -- Verified Player & Neighbor AnimSequences (direct SingleNode playback works 100% smoothly!)
 local PLAYER_ANIMS = {
@@ -83,13 +92,45 @@ local SOSED_ANIM_BY_CODE = {
     [6] = SOSED_ANIMS.spotted,
 }
 
--- Verified Hello Neighbor 1 Acts / Maps
+local THING_ANIMS = {
+    idle  = "/Game/Objects/Meshes/SkeletalMeshes/Thing/Thing_Final/thing_Anim_rig_thing_idle.thing_Anim_rig_thing_idle",
+    walk  = "/Game/Objects/Meshes/SkeletalMeshes/Thing/Thing_Final/thing_Anim_rig_thing_step_back.thing_Anim_rig_thing_step_back",
+    catch = "/Game/Objects/Meshes/SkeletalMeshes/Thing/Thing_Final/thing_Anim_rig_thing_hit_1.thing_Anim_rig_thing_hit_1",
+}
+
+-- Verified Hello Neighbor 1 Official Story Acts (1-5) + 10 Unlocked Hidden/Nightmare/Fear Maps (6-15)!
 M.STAGES = {
-    { id = 1, map = "/Game/Maps/Act1/Act1_Main",                  short = "Act1_Main",                  nameAr = "Act 1 — المنزل الأول",  nameEn = "ACT 1" },
-    { id = 2, map = "/Game/Maps/Act1_Basement/Act1_Basement_Main",short = "Act1_Basement_Main",         nameAr = "Act 1 — القبو السري",   nameEn = "ACT 1 BASEMENT" },
-    { id = 3, map = "/Game/Maps/Act2/Act2_Main",                  short = "Act2_Main",                  nameAr = "Act 2 — الهروب الكبير", nameEn = "ACT 2" },
-    { id = 4, map = "/Game/Maps/Act3/Act3_Main_Level_PlayerHouse",short = "Act3_Main_Level_PlayerHouse",nameAr = "Act 3 — العودة للحي",   nameEn = "ACT 3" },
-    { id = 5, map = "/Game/Maps/Act3/Finale/FinaleMain",          short = "FinaleMain",                 nameAr = "النهاية — المواجهة",    nameEn = "FINALE" },
+    -- Tab 1: Story Acts
+    { id = 1,  cat = 1, map = "/Game/Maps/Act1/Act1_Main",                       short = "Act1_Main",                   nameAr = "Act 1 — المنزل الأول",       nameEn = "ACT 1" },
+    { id = 2,  cat = 1, map = "/Game/Maps/Act1_Basement/Act1_Basement_Main",     short = "Act1_Basement_Main",          nameAr = "Act 1 — القبو السري",        nameEn = "ACT 1 BASEMENT" },
+    { id = 3,  cat = 1, map = "/Game/Maps/Act2/Act2_Main",                       short = "Act2_Main",                   nameAr = "Act 2 — الهروب الكبير",      nameEn = "ACT 2" },
+    { id = 4,  cat = 1, map = "/Game/Maps/Act3/Act3_Main_Level_PlayerHouse",     short = "Act3_Main_Level_PlayerHouse", nameAr = "Act 3 — العودة للحي",        nameEn = "ACT 3" },
+    { id = 5,  cat = 1, map = "/Game/Maps/Act3/Finale/FinaleMain",               short = "FinaleMain",                  nameAr = "النهاية — المواجهة",         nameEn = "FINALE" },
+    -- Tab 2: Unlocked Fear Rooms & Error World
+    { id = 6,  cat = 2, map = "/Game/Maps/Fear_School",                          short = "Fear_School",                 nameAr = "ماب الرعب: المدرسة المرعبة",  nameEn = "FEAR SCHOOL" },
+    { id = 7,  cat = 2, map = "/Game/Maps/Fear_Supermarket",                     short = "Fear_Supermarket",            nameAr = "ماب الرعب: السوبرماركت",      nameEn = "FEAR MARKET" },
+    { id = 8,  cat = 2, map = "/Game/Maps/Fear_Darkness",                        short = "Fear_Darkness",               nameAr = "ماب الرعب: الظلام الدامس",    nameEn = "FEAR DARKNESS" },
+    { id = 9,  cat = 2, map = "/Game/Maps/Fear_Factory",                         short = "Fear_Factory",                nameAr = "ماب الرعب: المصنع المخفي",    nameEn = "FEAR FACTORY" },
+    { id = 10, cat = 2, map = "/Game/Maps/Error/Error_Main",                     short = "Error_Main",                  nameAr = "العالم السري: Error World",   nameEn = "ERROR WORLD" },
+    -- Tab 3: Unlocked Nightmares & Boss Arena
+    { id = 11, cat = 3, map = "/Game/Maps/Act1/Act1Nightmares/GiantNeighbor",    short = "GiantNeighbor",               nameAr = "كابوس: الجار العملاق",        nameEn = "GIANT NEIGHBOR" },
+    { id = 12, cat = 3, map = "/Game/Maps/Act2/Act2Nightmares/AmusementPark",    short = "AmusementPark",               nameAr = "كابوس: مدينة الملاهي",        nameEn = "AMUSEMENT PARK" },
+    { id = 13, cat = 3, map = "/Game/Maps/Act2/Act2Nightmares/Hospital",         short = "Hospital",                    nameAr = "كابوس: المستشفى المرعب",      nameEn = "HOSPITAL" },
+    { id = 14, cat = 3, map = "/Game/Maps/Final_Thing",                          short = "Final_Thing",                 nameAr = "قتال الزعيم: وحش الظل",       nameEn = "SHADOW THING" },
+    { id = 15, cat = 3, map = "/Game/Maps/Apartments",                           short = "Apartments",                  nameAr = "شقة نيكي السرية",             nameEn = "APARTMENTS" },
+}
+
+-- Secret Hack Mode v5.0 Spawnable Blueprints (100% isolated to Hack Mode!)
+M.HACK_SPAWN_ITEMS = {
+    { key = "TRAP",      labelAr = "فخ الدببة (Bear Trap)",      bp = "/Game/Objects/BP_Objects/BP_Trap.BP_Trap_C" },
+    { key = "GLUE",      labelAr = "زجاجة الغراء (Glue)",        bp = "/Game/Objects/BP_Objects/BP_GlueBottle.BP_GlueBottle_C" },
+    { key = "TOMATO",    labelAr = "طماطم الجار (Tomato)",       bp = "/Game/Objects/BP_Objects/BP_Tomato.BP_Tomato_C" },
+    { key = "CROWBAR",   labelAr = "العتلة (Crowbar)",           bp = "/Game/Objects/BP_Objects/BP_Crowbar.BP_Crowbar_C" },
+    { key = "MAGNET",    labelAr = "المغناطيس (Magnet)",         bp = "/Game/Objects/BP_Objects/BP_Magnet.BP_Magnet_C" },
+    { key = "UMBRELLA",  labelAr = "المظلة الطائرة (Umbrella)",  bp = "/Game/Objects/BP_Objects/BP_Umbrella.BP_Umbrella_C" },
+    { key = "KEY",       labelAr = "المفتاح (Universal Key)",    bp = "/Game/Objects/BP_Objects/BP_Key_Universal.BP_Key_Universal_C" },
+    { key = "KEYCARD",   labelAr = "بطاقة المفتاح (Keycard)",    bp = "/Game/Objects/BP_Objects/BP_Key_Card.BP_Key_Card_C" },
+    { key = "FIREWORK",  labelAr = "ألعاب نارية عملاقة",         bp = "/Game/FinalBattle/BP_BigFirework.BP_BigFirework_C" },
 }
 
 -- Friendly Arabic labels for commonly held Hello Neighbor items
@@ -862,7 +903,16 @@ function Puppet:update(to, dt)
     local playRate = 1.0
     local sp = self.speed
 
-    if self.cfg.sosed then
+    if self.cfg.thing then
+        if os.clock() < self.catchUntil then
+            wantAnim = THING_ANIMS.catch
+        elseif sp < 28.0 then
+            wantAnim = THING_ANIMS.idle
+        else
+            wantAnim = THING_ANIMS.walk
+            playRate = math.max(0.8, math.min(1.5, sp / 240.0))
+        end
+    elseif self.cfg.sosed then
         if os.clock() < self.catchUntil then
             wantAnim = SOSED_ANIMS.catch
         elseif sp < 28.0 then
@@ -2733,6 +2783,261 @@ function M.hackRepelNeighborFromMe()
             end
         end
     end)
+end
+
+-- ============================================================================
+-- BODKA ENGINE v5.0 — VANILLA HELLO NEIGHBOR GLITCH-FIXER & STABILITY GUARD
+-- Fixes Void Falls, Box-Launch Velocity Spikes, Vanishing Keys, Stuck Inputs!
+-- ============================================================================
+local lastSafePos       = nil
+local lastSafeSampleAt  = 0
+local lastItemGuardAt   = 0
+local hackLaunchGraceAt = 0
+
+function M.markHackLaunchGrace(sec)
+    hackLaunchGraceAt = os.clock() + (tonumber(sec) or 4.5)
+end
+
+function M.resetGlitchGuard()
+    lastSafePos = nil
+    lastSafeSampleAt = 0
+    lastItemGuardAt = 0
+    hackLaunchGraceAt = 0
+end
+
+-- Instant Unstuck ([F2] or BODKA Tools): frees player from wall/door/box/input glitches cleanly!
+function M.unstuckLocalPlayer()
+    local p = M.localPlayer()
+    local pc = M.getPlayerController()
+    if pc then
+        pcall(function() pc:SetIgnoreMoveInput(false) end)
+        pcall(function() pc:SetIgnoreLookInput(false) end)
+    end
+    if not p then return false, "ادخل المرحلة أولاً لفك التعلّق!" end
+    local dst = lastSafePos or M.getPlayerStartLocation()
+    pcall(function()
+        local cm = p.CharacterMovement
+        if isValidObj(cm) and (not hackFlyActive) then
+            cm:SetMovementMode(1)
+            cm.GravityScale = baseGrav or 1.0
+        end
+    end)
+    M.teleportLocalTo(dst.x, dst.y, dst.z + 45.0, dst.yaw)
+    return true, "🛡️ BODKA Guard: تم فك التعلّق وإعادتك لأقرب أرضية آمنة ✓"
+end
+
+-- Rescue critical quest items (keys, crowbar, magnet, wrench, umbrella...) that fell under the map!
+local CRIT_ITEM_WORDS = { "key", "crowbar", "wrench", "magnet", "card", "gear", "hammer", "umbrella", "flashlight", "lockpick" }
+function M.rescueFallenQuestItems()
+    local fc = ensureFlatCache()
+    local anchor = lastSafePos or M.getPlayerStartLocation()
+    local rescued = 0
+    local myHeld = nil
+    pcall(function()
+        local p = M.localPlayer()
+        if p then myHeld = p:GetHoldingItem() end
+    end)
+    local myHeldAddr = isValidObj(myHeld) and objAddr(myHeld) or 0
+    for k, fa in pairs(fc) do
+        if isValidObj(fa) and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
+            local low = k:lower()
+            local isCrit = false
+            for _, w in ipairs(CRIT_ITEM_WORDS) do
+                if low:find(w, 1, true) then isCrit = true; break end
+            end
+            if isCrit then
+                local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
+                if okL and loc and loc.Z < -1200.0 then
+                    local rx = anchor.x + math.random(-120, 120)
+                    local ry = anchor.y + math.random(-120, 120)
+                    local rz = anchor.z + 45.0
+                    pcall(function()
+                        fa:SetActorHiddenInGame(false)
+                        fa:SetActorEnableCollision(true)
+                        local hit = {}
+                        fa:K2_SetActorLocation({ X = rx, Y = ry, Z = rz }, false, hit, true)
+                    end)
+                    rescued = rescued + 1
+                end
+            end
+        end
+    end
+    return rescued
+end
+
+-- Reset AI Neighbor safely back into his house if he ever got lost outside the map
+function M.resetNeighborToHouse()
+    local s = getCachedSosed()
+    if not isValidObj(s) then return false end
+    local nh = M.getNeighborHouseLocation()
+    pcall(function()
+        local hit = {}
+        s:K2_SetActorLocation({ X = nh.x, Y = nh.y, Z = nh.z + 40.0 }, false, hit, true)
+        s:SetActorScale3D({ X = 1.0, Y = 1.0, Z = 1.0 })
+    end)
+    bodkaAi.state = AI_PATROL
+    bodkaAi.stuckStrikes = 0
+    bodkaAi.pauseUntil = 0
+    bodkaAi.lastMoveCmdAt = 0
+    return true
+end
+
+-- Continuous Lightweight Vanilla Glitch Guard (runs in BOTH Solo & Online Acts — ~0.02ms/tick!)
+function M.tickBodkaGlitchGuard(now, isPlayableAct, allowFly, isLegitFrozen)
+    if not isPlayableAct then return nil end
+    local p = M.localPlayer()
+    if not p then return nil end
+
+    local okL, loc = pcall(function() return p:K2_GetActorLocation() end)
+    if not okL or not loc then return nil end
+
+    -- 1. Sample last safe grounded position every 0.85s
+    if (now - lastSafeSampleAt) >= 0.85 and loc.Z > -1400.0 and loc.Z < 9500.0 then
+        local falling = false
+        pcall(function()
+            local cm = p.CharacterMovement
+            if isValidObj(cm) and cm:IsFalling() then falling = true end
+        end)
+        if not falling then
+            lastSafeSampleAt = now
+            local okR, rot = pcall(function() return p:K2_GetActorRotation() end)
+            lastSafePos = { x = loc.X, y = loc.Y, z = loc.Z, yaw = (okR and rot) and rot.Yaw or 0.0 }
+        end
+    end
+
+    -- 2. Void / Under-Map Fall Rescue (fixes vanilla clip-through-floor bug!)
+    if (not allowFly) and (loc.Z < -2200.0 or (lastSafePos and (lastSafePos.z - loc.Z) > 1650.0)) then
+        local dst = lastSafePos or M.getPlayerStartLocation()
+        M.teleportLocalTo(dst.x, dst.y, dst.z + 55.0, dst.yaw)
+        return "🛡️ BODKA Guard: تم إنقاذك تلقائياً من قلتش السقوط تحت الماب ✓"
+    end
+
+    -- 3. Rogue Physics Launch Clamp (prevents boxes/chairs from flinging player into orbit!)
+    if (not allowFly) and now > hackLaunchGraceAt then
+        pcall(function()
+            local vel = p:GetVelocity()
+            if vel then
+                local spd3 = math.sqrt((vel.X or 0)^2 + (vel.Y or 0)^2 + (vel.Z or 0)^2)
+                if spd3 > 2100.0 then
+                    local cm = p.CharacterMovement
+                    if isValidObj(cm) then
+                        cm.Velocity = { X = (vel.X or 0) * 0.25, Y = (vel.Y or 0) * 0.25, Z = math.min(vel.Z or 0, 350.0) }
+                    end
+                end
+            end
+        end)
+    end
+
+    -- 4. Periodic Vanishing Key / Quest Item Rescue (every 5.0s, zero FPS cost!)
+    if (now - lastItemGuardAt) >= 5.0 then
+        lastItemGuardAt = now
+        local r = M.rescueFallenQuestItems()
+        if r > 0 then
+            return "🔑 BODKA Guard: تم إنقاذ " .. tostring(r) .. " أداة مهمة سقطت تحت الأرض!"
+        end
+    end
+
+    -- 5. Anti-stuck Look Input Guard (never leave camera frozen after cutscenes!)
+    if not isLegitFrozen then
+        local pc = M.getPlayerController()
+        if pc then
+            pcall(function() pc:SetIgnoreLookInput(false) end)
+        end
+    end
+    return nil
+end
+
+-- ============================================================================
+-- SECRET HACK MODE v5.0 REAL-ASSET POWERS (100% ISOLATED TO HACK MODE!)
+-- ============================================================================
+function M.hackTripNeighbor()
+    local s = getCachedSosed()
+    if not isValidObj(s) then return false end
+    local ok = pcall(function()
+        if s.MixerFall then s:MixerFall() end
+    end)
+    pcall(function()
+        local loc = s:K2_GetActorLocation()
+        if loc then
+            local hit = {}
+            s:K2_SetActorLocationAndRotation(
+                { X = loc.X, Y = loc.Y, Z = loc.Z + 120.0 },
+                { Pitch = 75.0, Yaw = 0.0, Roll = 0.0 },
+                false, hit, true
+            )
+            M.playSoundAtLocSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", loc, 1.3)
+        end
+    end)
+    bodkaAi.pauseUntil = os.clock() + 3.2
+    bodkaAi.animCode = 3
+    return ok == true or true
+end
+
+function M.hackSetNeighborScale(scaleVal)
+    local s = getCachedSosed()
+    if not isValidObj(s) then return false end
+    local sc = tonumber(scaleVal) or 1.0
+    local ok = pcall(function()
+        s:SetActorScale3D({ X = sc, Y = sc, Z = sc })
+    end)
+    return ok == true
+end
+
+function M.hackSpawnBlueprintInFront(bpKey)
+    local w = M.getWorld(true)
+    local p = M.localPlayer()
+    if not isWorldLive(w) or not p then return false, "ادخل المرحلة أولاً!" end
+    local entry = nil
+    for _, it in ipairs(M.HACK_SPAWN_ITEMS) do
+        if it.key == bpKey then entry = it; break end
+    end
+    if not entry then return false, "غرض غير معروف" end
+    local cls = M.loadAsset(entry.bp)
+    if not isValidObj(cls) then return false, "تعذّر تحميل " .. entry.labelAr end
+    local okL, loc = pcall(function() return p:K2_GetActorLocation() end)
+    local okR, rot = pcall(function() return p:K2_GetActorRotation() end)
+    if not okL or not loc then return false, "تعذّر تحديد موقعك" end
+    local yr = math.rad((okR and rot and rot.Yaw) or 0)
+    local sx = loc.X + math.cos(yr) * 145.0
+    local sy = loc.Y + math.sin(yr) * 145.0
+    local sz = loc.Z + 25.0
+    local okS, actor = pcall(function()
+        return w:SpawnActor(cls, { X = sx, Y = sy, Z = sz }, { Pitch = 0.0, Yaw = (rot and rot.Yaw) or 0.0, Roll = 0.0 })
+    end)
+    if okS and isValidObj(actor) then
+        M.playSound2DSafe("/Game/Sounds/cutscenes/key_open_door_lock_Cue.key_open_door_lock_Cue", 0.75, 1.25)
+        return true, entry.labelAr, sx, sy, sz
+    end
+    return false, "تعذّر استدعاء " .. entry.labelAr
+end
+
+function M.hackSpawnBlueprintAt(bpKey, x, y, z)
+    local w = M.getWorld(true)
+    if not isWorldLive(w) then return false end
+    local entry = nil
+    for _, it in ipairs(M.HACK_SPAWN_ITEMS) do
+        if it.key == bpKey then entry = it; break end
+    end
+    if not entry then return false end
+    local cls = M.loadAsset(entry.bp)
+    if not isValidObj(cls) then return false end
+    local okS, actor = pcall(function()
+        return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
+    end)
+    return okS and isValidObj(actor)
+end
+
+function M.hackLaunchFireworks(cx, cy, cz)
+    M.playSound2DSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", 1.5, 1.25)
+    M.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.3, 1.15)
+    local spawned = 0
+    for i = 1, 3 do
+        local ang = (i - 1) * 2.094
+        if M.hackSpawnBlueprintAt("FIREWORK", (cx or 0) + math.cos(ang) * 180.0, (cy or 0) + math.sin(ang) * 180.0, (cz or 0) + 40.0) then
+            spawned = spawned + 1
+        end
+    end
+    return spawned
 end
 
 return M

@@ -131,6 +131,16 @@ local MAP_SHORT_TO_FULL = {
     A2  = "Act2_Main",
     A3  = "Act3_Main_Level_PlayerHouse",
     FN  = "FinaleMain",
+    FS  = "Fear_School",
+    FM  = "Fear_Supermarket",
+    FD  = "Fear_Darkness",
+    FF  = "Fear_Factory",
+    ER  = "Error_Main",
+    GN  = "GiantNeighbor",
+    AP  = "AmusementPark",
+    HS  = "Hospital",
+    FT  = "Final_Thing",
+    AB  = "Apartments",
     ST  = "Start",
     MN  = "Menu",
 }
@@ -140,6 +150,16 @@ local MAP_FULL_TO_SHORT = {
     Act2_Main                   = "A2",
     Act3_Main_Level_PlayerHouse = "A3",
     FinaleMain                  = "FN",
+    Fear_School                 = "FS",
+    Fear_Supermarket            = "FM",
+    Fear_Darkness               = "FD",
+    Fear_Factory                = "FF",
+    Error_Main                  = "ER",
+    GiantNeighbor               = "GN",
+    AmusementPark               = "AP",
+    Hospital                    = "HS",
+    Final_Thing                 = "FT",
+    Apartments                  = "AB",
     Start                       = "ST",
     Menu                        = "MN",
 }
@@ -172,7 +192,7 @@ function M.oidMatch(a, b)
     return false
 end
 
-M.MOD_VERSION = "4.0.0"
+M.MOD_VERSION = "5.0.0"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)

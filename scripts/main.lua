@@ -113,6 +113,8 @@ local hackState = {
     speed        = false,
     god          = false,
     frozenOthers = false,
+    spawnIdx     = 1,
+    nghScale     = 1.0,
 }
 local hackFreezeUntil  = 0
 local comboKCount      = 0
@@ -127,6 +129,11 @@ local function deactivateHackMode()
     hackState.speed        = false
     hackState.god          = false
     hackState.frozenOthers = false
+    if hackState.nghScale ~= 1.0 then
+        hackState.nghScale = 1.0
+        puppet.hackSetNeighborScale(1.0)
+        ipc.sendEvent("HACK_NGH_SCALE:1.0")
+    end
     comboKCount = 0
     comboKLastAt = 0
     puppet.setHackFly(false, true)
@@ -303,6 +310,7 @@ bindKeySafe("F5",     Key and Key.F5, nil, "F5_ACT",     true)
 bindKeySafe("F8",     Key and Key.F8, nil, "F8",         false)
 bindKeySafe("F4",     Key and Key.F4, nil, "F8",         false)
 bindKeySafe("Ctrl+O", Key and Key.O,  ModifierKey and { ModifierKey.CONTROL }, "F8", false)
+bindKeySafe("F2",     Key and Key.F2, nil, "UNSTUCK",    true)
 bindKeySafe("F3",     Key and Key.F3, nil, "F3",         false)
 bindKeySafe("F6",     Key and Key.F6, nil, "F6",         true)
 bindKeySafe("F7",     Key and Key.F7, nil, "F7",         true)
@@ -337,7 +345,7 @@ local function bindMenuKey(label, keyVal, tok)
                 queueKey(tok)
             elseif tok == "BACK" and ui.isOpen() then
                 queueKey("BACK")
-            elseif hackState.active and (tok == "UP" or tok == "DOWN" or tok == "RIGHT" or tok == "ENTER") then
+            elseif hackState.active and (tok == "UP" or tok == "DOWN" or tok == "LEFT" or tok == "RIGHT" or tok == "ENTER") then
                 queueKey(tok)
             end
         end)
@@ -762,8 +770,37 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     end
                     puppet.hackBombProps(cx, cy, cz)
                     if not hackState.god then
+                        puppet.markHackLaunchGrace(4.5)
                         puppet.hackLaunchSelf(1700.0, math.random(-400, 400), math.random(-400, 400))
                         ui.banner("بووووم! قنبلة طيّرتك بالسماء!", true, 2.5)
+                    end
+
+                elseif payload == "HACK_TRIP" then
+                    puppet.hackTripNeighbor()
+                    ui.toast("هههههههه الجار تزحلق وطاح على وجهه!!", 2.8)
+
+                elseif payload:sub(1, 15) == "HACK_NGH_SCALE:" then
+                    local sc = tonumber(payload:sub(16)) or 1.0
+                    puppet.hackSetNeighborScale(sc)
+                    if sc > 1.5 then
+                        ui.banner("😱 الجار تحوّل لعملاق!!", true, 2.5)
+                    elseif sc < 0.7 then
+                        ui.toast("😂 الجار صار قزم صغير!!", 2.5)
+                    else
+                        ui.toast("رجع حجم الجار طبيعي ✓", 2.0)
+                    end
+
+                elseif payload:sub(1, 11) == "HACK_SPAWN:" then
+                    local bk, sx, sy, sz = payload:match("^HACK_SPAWN:([^:]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+)")
+                    if bk and sx and sy and sz and isPlayableAct then
+                        puppet.hackSpawnBlueprintAt(bk, tonumber(sx), tonumber(sy), tonumber(sz))
+                    end
+
+                elseif payload:sub(1, 15) == "HACK_FIREWORKS:" then
+                    local fx, fy, fz = payload:match("^HACK_FIREWORKS:([%-%.%d]+):([%-%.%d]+):([%-%.%d]+)")
+                    if fx and fy and fz and isPlayableAct then
+                        puppet.hackLaunchFireworks(tonumber(fx), tonumber(fy), tonumber(fz))
+                        ui.toast("🎆 ألعاب نارية عملاقة انفجرت بالمكان!!", 2.5)
                     end
 
                 elseif payload == "HACK_CHAOS" then
@@ -840,6 +877,7 @@ local function tickGameThread()
         lastPhysSig = ""
         autoNextRoundAt = 0
         peerHeldItems = {}
+        puppet.resetGlitchGuard()
         puppet.setLocalFrozen(false)
         ui.onWorldChanged()
         clearAllPuppets()
@@ -938,6 +976,13 @@ local function tickGameThread()
     if hackState.active and isPlayableAct then
         if hackState.god then puppet.hackRepelNeighborFromMe() end
         if hackState.fly then puppet.setHackFly(true, false) end
+    end
+
+    -- BODKA Engine v5.0 Vanilla Glitch-Fixer Guard (runs in BOTH Solo & Online Acts!)
+    if isPlayableAct then
+        local isLegitFrozen = (caughtReleaseAt > 0) or (hackFreezeUntil > 0) or hideFrozenApplied
+        local guardNotice = puppet.tickBodkaGlitchGuard(now, isPlayableAct, hackState.active and hackState.fly, isLegitFrozen)
+        if guardNotice then ui.toast(guardNotice, 4.0) end
     end
 
     local isDiagRoom = (net.roomId == ipc.DIAG_ROOM_ID)
@@ -1263,6 +1308,41 @@ local function tickGameThread()
             clearAllPuppets()
             puppet.openStage(mapName)
         end,
+        onSelectStagePlay = function(stageId, mapName, nameAr)
+            gameState.cfg.stageIdx = stageId or 1
+            levelTransitionUntil = os.clock() + 4.5
+            if inRoom then
+                if isPvpLike() then
+                    local roster = buildRoster()
+                    selectRoundNeighbor(roster, false)
+                    pvpNeedSpawnSetup = true
+                end
+                broadcastRoomConfig()
+                ipc.sendEvent("STAGE:" .. mapName)
+            end
+            ui.onWorldChanged()
+            clearAllPuppets()
+            puppet.openStage(mapName)
+        end,
+        onUnstuck = function()
+            local okU, msgU = puppet.unstuckLocalPlayer()
+            ui.toast(msgU, 3.5)
+        end,
+        onRescueItems = function()
+            local n = puppet.rescueFallenQuestItems()
+            if n > 0 then
+                ui.setNote("🔑 تم إنقاذ " .. tostring(n) .. " أداة ساقطة تحت الأرض قربك ✓", true)
+            else
+                ui.setNote("✓ كل المفاتيح والأدوات سليمة بمكانها ولا يوجد شي ساقط!", true)
+            end
+        end,
+        onResetNeighbor = function()
+            if puppet.resetNeighborToHouse() then
+                ui.setNote("🔄 تم إعادة الجار لبيته وإصلاح مساره وحجمه بنجاح ✓", true)
+            else
+                ui.setNote("ادخل المرحلة أولاً لإعادة ضبط الجار.", false)
+            end
+        end,
         onGiveItem = function()
             if not gameState.cfg.trade then
                 ui.toast("إهداء الأغراض مغلق في إعدادات الغرفة!", 2.5)
@@ -1447,6 +1527,45 @@ local function tickGameThread()
                 hackState.frozenOthers = not hackState.frozenOthers
                 ipc.sendEvent(hackState.frozenOthers and "HACK_FREEZE:8" or "HACK_UNFREEZE")
                 ui.toast(hackState.frozenOthers and "[HACK] تم تجميد كل اللاعبين 8 ثواني!" or "[HACK] تم فك تجميد الجميع!", 2.2)
+            elseif actId == "TRIP_NGH" then
+                puppet.hackTripNeighbor()
+                ipc.sendEvent("HACK_TRIP")
+                ui.toast("[HACK] هههههه تم تسقيط الجار على وجهه للكل!", 2.5)
+            elseif actId == "SIZE_NGH" then
+                local cur = hackState.nghScale or 1.0
+                local nxt = (cur < 1.5 and cur > 0.7) and 2.6 or ((cur >= 1.5) and 0.38 or 1.0)
+                hackState.nghScale = nxt
+                puppet.hackSetNeighborScale(nxt)
+                ipc.sendEvent(string.format("HACK_NGH_SCALE:%.2f", nxt))
+                local tag = (nxt > 1.5) and "عملاق 2.6x!" or ((nxt < 0.7) and "قزم 0.38x!" or "طبيعي 1.0x")
+                ui.toast("[HACK] تم تغيير حجم الجار إلى: " .. tag, 2.5)
+            elseif actId == "SPAWN_TRAP" then
+                local okS, lbl, sx, sy, sz = puppet.hackSpawnBlueprintInFront("TRAP")
+                if okS and sx then
+                    ipc.sendEvent(string.format("HACK_SPAWN:TRAP:%.1f:%.1f:%.1f", sx, sy, sz))
+                    ui.toast("[HACK] تم زرع فخ الدببة الحقيقي قدامك!", 2.2)
+                else
+                    ui.toast("[HACK] " .. tostring(lbl), 2.2)
+                end
+            elseif actId == "CYCLE_SPN" then
+                local n = #puppet.HACK_SPAWN_ITEMS
+                hackState.spawnIdx = ((hackState.spawnIdx or 1) % n) + 1
+            elseif actId == "SPAWN_ITEM" then
+                local spn = puppet.HACK_SPAWN_ITEMS[hackState.spawnIdx or 1] or puppet.HACK_SPAWN_ITEMS[1]
+                local okS, lbl, sx, sy, sz = puppet.hackSpawnBlueprintInFront(spn.key)
+                if okS and sx then
+                    ipc.sendEvent(string.format("HACK_SPAWN:%s:%.1f:%.1f:%.1f", spn.key, sx, sy, sz))
+                    ui.toast("[HACK] تم استدعاء " .. tostring(lbl) .. " قدامك!", 2.2)
+                else
+                    ui.toast("[HACK] " .. tostring(lbl), 2.2)
+                end
+            elseif actId == "FIREWORKS" then
+                local cx = myPose and myPose.x or 0
+                local cy = myPose and myPose.y or 0
+                local cz = myPose and myPose.z or 0
+                puppet.hackLaunchFireworks(cx, cy, cz)
+                ipc.sendEvent(string.format("HACK_FIREWORKS:%.1f:%.1f:%.1f", cx, cy, cz))
+                ui.toast("[HACK] 🎆 تم إطلاق الألعاب النارية العملاقة للكل!", 2.5)
             elseif actId == "EXIT" then
                 deactivateHackMode()
             end

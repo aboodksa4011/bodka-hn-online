@@ -452,8 +452,15 @@ local function tryInjectIntoNativeMenu()
         end
     end)
 
-    local tb = makeText(tree, "BODKA ONLINE  |  أونلاين  [M / F8]", refSize, GOLD)
+    local tb = makeText(tree, "★  BODKA EDITION  |  الأونلاين  [M]", refSize, GOLD)
     if not tb then return false end
+
+    local entry2, tb2 = nil, nil
+    if isStart then
+        entry2 = makeWidgetObj(tree, "/Script/UMG.Button")
+        tb2 = entry2 and makeText(tree, "🗺️  كل المابات السرية والقصة  (15 ماب)", math.max(20, math.floor(refSize * 0.90)), CYAN) or nil
+        if not tb2 then entry2 = nil end
+    end
 
     local function copyMargin(src)
         local ok, m0 = pcall(function()
@@ -462,8 +469,8 @@ local function tryInjectIntoNativeMenu()
         return ok and m0 or { Left = 40, Top = 0, Right = 0, Bottom = 0 }
     end
 
-    local okAdd, errAdd = pcall(function()
-        local innerSlot = entry:AddChild(tb)
+    local function styleNatBtn(btnObj, textObj)
+        local innerSlot = btnObj:AddChild(textObj)
         if isObj(innerSlot) then
             pcall(function() innerSlot:SetHorizontalAlignment(1) end)
             pcall(function() innerSlot:SetVerticalAlignment(2) end)
@@ -476,9 +483,12 @@ local function tryInjectIntoNativeMenu()
                 end
             end)
         end
-        pcall(function()
-            entry:SetBackgroundColor({ R = 0.0, G = 0.0, B = 0.0, A = 0.0 })
-        end)
+        pcall(function() btnObj:SetBackgroundColor({ R = 0.0, G = 0.0, B = 0.0, A = 0.0 }) end)
+    end
+
+    local okAdd, errAdd = pcall(function()
+        styleNatBtn(entry, tb)
+        if entry2 and tb2 then styleNatBtn(entry2, tb2) end
 
         local cnt = vbox:GetChildrenCount()
         local children = {}
@@ -499,9 +509,20 @@ local function tryInjectIntoNativeMenu()
             end
         end
 
-        local gap = makeWidgetObj(tree, "/Script/UMG.Spacer")
-        if gap then
-            pcall(function() gap:SetSize(sampleSpacerSize) end)
+        local function makeGap()
+            local g = makeWidgetObj(tree, "/Script/UMG.Spacer")
+            if g then pcall(function() g:SetSize(sampleSpacerSize) end) end
+            return g
+        end
+        local function addBtnToVBox(btnObj)
+            local slNew = vbox:AddChild(btnObj)
+            pcall(function()
+                if isObj(slNew) and isObj(btSet.Slot) then
+                    slNew:SetPadding(copyMargin(btSet.Slot.Padding))
+                    slNew:SetHorizontalAlignment(btSet.Slot.HorizontalAlignment)
+                    slNew:SetVerticalAlignment(btSet.Slot.VerticalAlignment)
+                end
+            end)
         end
 
         if insertIdx then
@@ -512,20 +533,18 @@ local function tryInjectIntoNativeMenu()
             for _, wChild in ipairs(tail) do
                 vbox:RemoveChild(wChild)
             end
-            local slNew = vbox:AddChild(entry)
-            pcall(function()
-                if isObj(slNew) and isObj(btSet.Slot) then
-                    slNew:SetPadding(copyMargin(btSet.Slot.Padding))
-                    slNew:SetHorizontalAlignment(btSet.Slot.HorizontalAlignment)
-                    slNew:SetVerticalAlignment(btSet.Slot.VerticalAlignment)
-                end
-            end)
-            if gap then vbox:AddChild(gap) end
+            addBtnToVBox(entry)
+            local g1 = makeGap(); if g1 then vbox:AddChild(g1) end
+            if entry2 then
+                addBtnToVBox(entry2)
+                local g2 = makeGap(); if g2 then vbox:AddChild(g2) end
+            end
             for _, wChild in ipairs(tail) do
                 vbox:AddChild(wChild)
             end
         else
-            vbox:AddChild(entry)
+            addBtnToVBox(entry)
+            if entry2 then addBtnToVBox(entry2) end
         end
     end)
 
@@ -534,8 +553,13 @@ local function tryInjectIntoNativeMenu()
     end
 
     if okAdd then
-        injectedMenu = { widget = m, widgetAddr = objAddr(m), worldAddr = objAddr(puppet.getWorld()), entryBtn = entry, entryText = tb, wasPressed = false, isStart = isStart }
-        ipc.log("Injected native Hello Neighbor 'BODKA ONLINE' button into " .. (isStart and "Main Menu!" or "Pause Menu!"))
+        injectedMenu = {
+            widget = m, widgetAddr = objAddr(m), worldAddr = objAddr(puppet.getWorld()),
+            entryBtn = entry, entryText = tb, wasPressed = false,
+            entryBtn2 = entry2, entryText2 = tb2, wasPressed2 = false, lastHover2 = nil,
+            isStart = isStart,
+        }
+        ipc.log("Injected BODKA EDITION v5.0 native buttons into " .. (isStart and "Main Menu!" or "Pause Menu!"))
         return true
     end
     return false
@@ -546,9 +570,10 @@ end
 -- ============================================================================
 local menuOv = nil
 local menuOpen = false
-local screen = "CLOSED" -- CLOSED, NAME, HOME, JOIN, LOBBY, ROOM_CFG, PROFILE
+local screen = "CLOSED" -- CLOSED, NAME, HOME, JOIN, LOBBY, ROOM_CFG, PROFILE, STAGES, TOOLS
 local selIdx = 1
 local cfgTab = 1        -- 1=Rules & Modes, 2=Physics & Abilities, 3=World & AI
+local stageTab = 1      -- 1=Story Acts (5), 2=Fear & Error (5), 3=Nightmares & Boss (5)
 local cfgCreateMode = false -- true when creating a new Private Room, false when editing an existing room
 local nameReturnScreen = "HOME"
 local typedText = ""
@@ -942,51 +967,174 @@ local function rebuildScreen(netState, prof, gs)
         drawNote(fy + math.floor(298 * u))
 
     elseif screen == "HOME" then
-        local homeW = math.min(math.floor(620 * u), math.floor(vw * 0.46))
+        local homeW = math.min(math.floor(640 * u), math.floor(vw * 0.47))
         panelW = homeW
-        local fy = math.floor(96 * u)
-        local hRowGap = math.floor(58 * u)
-        local frameH = math.floor(116 * u) + 5 * hRowGap + math.floor(44 * u)
-        drawFrame(fy, frameH, "BODKA ONLINE v" .. ipc.MOD_VERSION .. "  |  القائمة الرئيسية")
+        local fy = math.floor(74 * u)
+        local hRowGap = math.floor(54 * u)
+        local frameH = math.floor(114 * u) + 6 * hRowGap + math.floor(46 * u)
+        drawFrame(fy, frameH, "BODKA EDITION v" .. ipc.MOD_VERSION .. "  |  القائمة الرسمية")
 
         local sub = makeText(tree, string.format("مرحباً %s  ·  Lv.%d (%s)",
             prof.name ~= "" and prof.name or "Player", lv, rtitle), math.floor(16 * u), GOLD)
-        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
+        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(64 * u)) end
 
-        local y0 = fy + math.floor(108 * u)
+        local y0 = fy + math.floor(104 * u)
         addRow(y0 + 0 * hRowGap, "▶  السيرفر العام  (BDK-N5BN)", "JOIN_PUBLIC", nil, true)
         addRow(y0 + 1 * hRowGap, "★  إنشاء غرفة خاصة  (إعدادات متقدمة)", "OPEN_CREATE_ROOM", nil, true)
-        addRow(y0 + 2 * hRowGap, "▶  دخول بكود غرفة  (JOIN CODE)", "OPEN_JOIN", nil, true)
-        addRow(y0 + 3 * hRowGap, "★  ملفي والشخصية والإعدادات", "OPEN_PROFILE", nil, true)
-        addRow(y0 + 4 * hRowGap, "✕  إغلاق القائمة  (ESC)", "CLOSE", nil, true)
-        drawNote(y0 + 5 * hRowGap + math.floor(4 * u))
+        addRow(y0 + 2 * hRowGap, "🔑  دخول بكود غرفة  (JOIN CODE)", "OPEN_JOIN", nil, true)
+        addRow(y0 + 3 * hRowGap, "🗺️  كل المابات المفتوحة  (5 قصة + 10 سرية!)", "OPEN_STAGES", nil, true)
+        addRow(y0 + 4 * hRowGap, "👤  ملفي والشخصية  (5 شخصيات + 3D)", "OPEN_PROFILE", nil, true)
+        addRow(y0 + 5 * hRowGap, "🛡️  مركز إصلاح BODKA  (فك التعلّق + حماية اللعبة)", "OPEN_TOOLS", nil, true)
+        drawNote(y0 + 6 * hRowGap + math.floor(6 * u))
 
-        -- Clean Right-Hand Player Card (zero clutter!)
-        local rx, ry, rw, rh = rightCardRect(homeW, fy + math.floor(26 * u), math.floor(410 * u))
+        -- Clean Official BODKA Edition Right Card
+        local rx, ry, rw, rh = rightCardRect(homeW, fy + math.floor(24 * u), math.floor(465 * u))
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
-        local rt = makeText(tree, "بطاقة اللاعب  (PROFILE)", math.floor(21 * u), GOLD)
-        if rt then addToCanvas(canvas, rt, rx + math.floor(28 * u), ry + math.floor(24 * u)) end
+        local rt = makeText(tree, "HELLO NEIGHBOR · BODKA EDITION", math.floor(20 * u), GOLD)
+        if rt then addToCanvas(canvas, rt, rx + math.floor(26 * u), ry + math.floor(22 * u)) end
 
         local infoLines = {
-            { "الاسم:  " .. (prof.name ~= "" and prof.name or "Player"), WHITE },
+            { "اللاعب:  " .. (prof.name ~= "" and prof.name or "Player"), WHITE },
             { string.format("المستوى:  Lv.%d — %s", lv, rtitle), CYAN },
             { "الشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), WHITE },
-            { string.format("الإحصائيات:  صيدات %d  ·  نجاة %d  ·  هدايا %d", prof.catches or 0, prof.survived or 0, prof.gifts or 0), GOLD },
+            { string.format("الإحصائيات:  صيدات %d · نجاة %d · هدايا %d", prof.catches or 0, prof.survived or 0, prof.gifts or 0), GOLD },
         }
         for idx, it in ipairs(infoLines) do
-            local lt = makeText(tree, it[1], math.floor(17 * u), it[2])
-            if lt then addToCanvas(canvas, lt, rx + math.floor(28 * u), ry + math.floor(66 * u) + (idx - 1) * math.floor(36 * u)) end
+            local lt = makeText(tree, it[1], math.floor(16 * u), it[2])
+            if lt then addToCanvas(canvas, lt, rx + math.floor(26 * u), ry + math.floor(62 * u) + (idx - 1) * math.floor(33 * u)) end
         end
 
-        local tipY = ry + math.floor(228 * u)
-        local tipH = makeText(tree, "دليل سريع:", math.floor(16 * u), GOLD)
-        local tip1 = makeText(tree, "• السيرفر العام: ادخل العب فوراً مع الجميع", math.floor(15 * u), WHITE)
-        local tip2 = makeText(tree, "• غرفة خاصة: 3 أقسام و 16 إعداد لكل شي باللعبة!", math.floor(15 * u), GREEN)
-        local tip3 = makeText(tree, "• فتح / إغلاق القائمة بأي وقت:  M  أو  F8", math.floor(15 * u), CYAN)
-        if tipH then addToCanvas(canvas, tipH, rx + math.floor(28 * u), tipY) end
-        if tip1 then addToCanvas(canvas, tip1, rx + math.floor(28 * u), tipY + math.floor(30 * u)) end
-        if tip2 then addToCanvas(canvas, tip2, rx + math.floor(28 * u), tipY + math.floor(58 * u)) end
-        if tip3 then addToCanvas(canvas, tip3, rx + math.floor(28 * u), tipY + math.floor(86 * u)) end
+        local tipY = ry + math.floor(206 * u)
+        local tipH = makeText(tree, "أنظمة BODKA المفعّلة تلقائياً:", math.floor(16 * u), GREEN)
+        local tip1 = makeText(tree, "✓  محرك الجار BODKA Omni-AI v5 (تزامن 20Hz + رؤية حقيقية)", math.floor(14 * u), WHITE)
+        local tip2 = makeText(tree, "✓  حماية القلتشات: إنقاذ السقوط + إنقاذ المفاتيح الساقطة", math.floor(14 * u), WHITE)
+        local tip3 = makeText(tree, "✓  فتح 15 ماب (5 قصة + 10 عوالم سرية وكوابيس)", math.floor(14 * u), CYAN)
+        local tip4 = makeText(tree, "•  اختصارات:  M/F8 القائمة  ·  F2 فك التعلّق  ·  ESC رجوع", math.floor(14 * u), GOLD)
+        if tipH then addToCanvas(canvas, tipH, rx + math.floor(26 * u), tipY) end
+        if tip1 then addToCanvas(canvas, tip1, rx + math.floor(26 * u), tipY + math.floor(30 * u)) end
+        if tip2 then addToCanvas(canvas, tip2, rx + math.floor(26 * u), tipY + math.floor(58 * u)) end
+        if tip3 then addToCanvas(canvas, tip3, rx + math.floor(26 * u), tipY + math.floor(86 * u)) end
+        if tip4 then addToCanvas(canvas, tip4, rx + math.floor(26 * u), tipY + math.floor(118 * u)) end
+
+    elseif screen == "STAGES" then
+        local stW = math.min(math.floor(720 * u), math.floor(vw * 0.52))
+        panelW = stW
+        local fy = math.floor(62 * u)
+        local innerX = leftX + math.floor(34 * u)
+        local innerW = stW - math.floor(68 * u)
+        local stRowH = math.floor(46 * u)
+        local stGap  = math.floor(54 * u)
+        drawFrame(fy, math.floor(585 * u), "متصفّح المابات  (15 ماب: قصة + عوالم سرية!)")
+
+        -- 3 Organized Stage Category Tabs!
+        local tabY = fy + math.floor(66 * u)
+        local tabH = math.floor(42 * u)
+        local tabGap = math.floor(10 * u)
+        local tabW = math.floor((innerW - tabGap * 2) / 3)
+        local stTabs = {
+            { idx = 1, label = "1. القصة (5)" },
+            { idx = 2, label = "2. الرعب (5)" },
+            { idx = 3, label = "3. الكوابيس (5)" },
+        }
+        for i, tbInfo in ipairs(stTabs) do
+            local tx = innerX + (i - 1) * (tabW + tabGap)
+            local btn, tb, bgImg = addButton(tree, canvas, tx, tabY, tabW, tabH, tbInfo.label, math.floor(16 * u), true, true, true)
+            if btn then
+                buttons[#buttons + 1] = {
+                    btn = btn, tb = tb, bgImg = bgImg,
+                    label = tbInfo.label, act = "STAGE_TAB", arg = tbInfo.idx,
+                    enabled = true, wasPressed = false, pinnedActive = (stageTab == tbInfo.idx),
+                }
+            end
+        end
+
+        local stHints = {
+            "القصة الرسمية الكاملة — اختر أي أكت للدخول فوراً (لك أو للغرفة):",
+            "عوالم الرعب السرية + Error World — مفتوحة بالكامل لأول مرة أونلاين!",
+            "الكوابيس + ساحة وحش الظل + الشقة — استكشفها مع أخوياك!",
+        }
+        local secT = makeText(tree, stHints[stageTab] or stHints[1], math.floor(14 * u), CYAN)
+        if secT then addToCanvas(canvas, secT, innerX + math.floor(6 * u), fy + math.floor(118 * u)) end
+
+        local rowIdx = 0
+        for _, sItem in ipairs(puppet.STAGES) do
+            if (sItem.cat or 1) == stageTab then
+                local y = fy + math.floor(148 * u) + rowIdx * stGap
+                local tag = (connected and "▶ دخول مع الغرفة:  " or "▶ تشغيل الماب:  ") .. sItem.nameAr
+                local btn, tb, bgImg = addButton(tree, canvas, innerX, y, innerW, stRowH, tag, math.floor(18 * u), true, false, false)
+                if btn then
+                    buttons[#buttons + 1] = {
+                        btn = btn, tb = tb, bgImg = bgImg,
+                        label = tag, act = "PLAY_STAGE_ID", arg = sItem.id,
+                        enabled = true, wasPressed = false, pinnedActive = (sItem.id == (cfg.stageIdx or 1)),
+                    }
+                end
+                rowIdx = rowIdx + 1
+            end
+        end
+
+        local backY = fy + math.floor(148 * u) + 5 * stGap + math.floor(10 * u)
+        local bBtn, bTb, bBg = addButton(tree, canvas, innerX, backY, innerW, math.floor(46 * u), "◀  رجوع", math.floor(18 * u), true, true, true)
+        if bBtn then
+            buttons[#buttons + 1] = {
+                btn = bBtn, tb = bTb, bgImg = bBg,
+                label = "◀  رجوع", act = connected and "GO_LOBBY" or "GO_HOME",
+                arg = nil, enabled = true, wasPressed = false, pinnedActive = false,
+            }
+        end
+        drawNote(backY + math.floor(54 * u))
+
+        -- Right Info Card for Unlocked Maps
+        local rx, ry, rw, rh = rightCardRect(stW, fy + math.floor(24 * u), math.floor(440 * u))
+        addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
+        local rTitle = makeText(tree, "العوالم المفتوحة في BODKA v5.0", math.floor(19 * u), GOLD)
+        if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(24 * u), ry + math.floor(24 * u)) end
+        local stInfo = {
+            { "• كل المابات أصلية وموجودة داخل ملفات لعبتك!", GREEN },
+            { "• Error World + الملاهي + المستشفى + المدرسة + الظلام", WHITE },
+            { "• في الأونلاين: اختيار الماب ينقلك أنت وأخوياك سوا!", CYAN },
+            { "• حماية BODKA Guard تمنع السقوط تحت الماب بكل المراحل!", GOLD },
+            { "• تنقّل بين التبويبات بأسهم ◀ ▶ أو بالماوس.", WHITE },
+        }
+        for i, li in ipairs(stInfo) do
+            local lt = makeText(tree, li[1], math.floor(15 * u), li[2])
+            if lt then addToCanvas(canvas, lt, rx + math.floor(24 * u), ry + math.floor(72 * u) + (i - 1) * math.floor(44 * u)) end
+        end
+
+    elseif screen == "TOOLS" then
+        local tW = math.min(math.floor(650 * u), math.floor(vw * 0.48))
+        panelW = tW
+        local fy = math.floor(78 * u)
+        local tGap = math.floor(54 * u)
+        drawFrame(fy, math.floor(114 * u) + 5 * tGap + math.floor(46 * u), "مركز إصلاح وحماية BODKA v" .. ipc.MOD_VERSION)
+
+        local sub = makeText(tree, "أدوات فورية لإصلاح قلتشات وأخطاء هلو نيبر الأصلية:", smallFont, GREEN)
+        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(64 * u)) end
+
+        local y0 = fy + math.floor(104 * u)
+        addRow(y0 + 0 * tGap, "🛟  فك التعلّق الآن  (Unstuck — F2)", "DO_UNSTUCK", nil, true)
+        addRow(y0 + 1 * tGap, "🔑  إنقاذ المفاتيح والأغراض الساقطة تحت الأرض", "DO_RESCUE_ITEMS", nil, true)
+        addRow(y0 + 2 * tGap, "🔄  إعادة الجار لبيته وإصلاح مساره", "DO_RESET_NGH", nil, true)
+        addRow(y0 + 3 * tGap, "🔍  فحص التحديثات التلقائية  (v" .. ipc.MOD_VERSION .. ")", "CHECK_UPDATE", nil, true)
+        addRow(y0 + 4 * tGap, "◀  رجوع", connected and "GO_LOBBY" or "GO_HOME", nil, true)
+        drawNote(y0 + 5 * tGap + math.floor(6 * u))
+
+        local rx, ry, rw, rh = rightCardRect(tW, fy + math.floor(24 * u), math.floor(420 * u))
+        addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
+        local rt = makeText(tree, "حالة حارس BODKA التلقائي (ACTIVE)", math.floor(19 * u), GREEN)
+        if rt then addToCanvas(canvas, rt, rx + math.floor(24 * u), ry + math.floor(24 * u)) end
+        local gLines = {
+            { "✓  مانع السقوط تحت الماب (Void Rescue): مفعّل", WHITE },
+            { "✓  مانع اختفاء المفاتيح والعتلة (Key Rescue): مفعّل", WHITE },
+            { "✓  مانع طيران الصناديق (Physics Clamp): مفعّل", WHITE },
+            { "✓  مانع تجمّد الكاميرا والماوس: مفعّل", WHITE },
+            { "✓  محرك الجار Omni-AI v5 (6 حالات + فتح أبواب): مفعّل", CYAN },
+            { "•  اضغط F2 بأي لحظة لو علقت داخل جدار أو باب!", GOLD },
+        }
+        for i, gl in ipairs(gLines) do
+            local lt = makeText(tree, gl[1], math.floor(15 * u), gl[2])
+            if lt then addToCanvas(canvas, lt, rx + math.floor(24 * u), ry + math.floor(72 * u) + (i - 1) * math.floor(42 * u)) end
+        end
 
     elseif screen == "JOIN" then
         local fy = topY + math.floor(100 * u)
@@ -1168,11 +1316,11 @@ local function rebuildScreen(netState, prof, gs)
         local isPvp = (cfg.mode == "PVP" or cfg.mode == "HIDE" or cfg.mode == "TURBO")
         local inAct = (gs.inAct == true)
 
-        local fy = math.floor(72 * u)
-        local lobRowH = math.floor(46 * u)
-        local lobGap  = math.floor(54 * u)
-        local y0 = fy + math.floor(156 * u)
-        local frameH = (y0 - fy) + 6 * lobGap + math.floor(56 * u)
+        local fy = math.floor(58 * u)
+        local lobRowH = math.floor(42 * u)
+        local lobGap  = math.floor(49 * u)
+        local y0 = fy + math.floor(150 * u)
+        local frameH = (y0 - fy) + 7 * lobGap + math.floor(54 * u)
         drawFrame(fy, frameH, "لوبي " .. modeShort(cfg.mode) .. "  |  " .. (isHost and "المضيف" or "متصل"))
 
         local codeLine = makeText(tree, "كود الغرفة:  " .. invCode, math.floor(26 * u), GOLD)
@@ -1215,17 +1363,20 @@ local function rebuildScreen(netState, prof, gs)
             startAct = "START_ACT"
         end
 
-        -- ONLY 6 ultra-clean buttons (1 smart button per job, ZERO clutter, PROFILE always reachable!)
+        -- Clean 7 buttons (1 crisp action per button: Start, 15 Maps, Quick Mode, Advanced Settings, Copy, Tools/Profile, Leave!)
+        local lobRowH = math.floor(42 * u)
+        local lobGap  = math.floor(49 * u)
         addLobRow(0, startLbl, startAct, nil, st == "IN")
-        addLobRow(1, "الطور السريع:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "LOBBY_CYCLE_MODE", 1, true)
-        addLobRow(2, "★  إعدادات الغرفة المتقدمة  (3 أقسام · 16 خيار)", "OPEN_ROOM_CFG", nil, true)
-        addLobRow(3, "نسخ كود الغرفة:  " .. invCode, "COPY_CODE", nil, invCode ~= ".....")
-        addLobRow(4, "ملفي والشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), "OPEN_PROFILE", nil, true)
-        addLobRow(5, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
+        addLobRow(1, "🗺️  تغيير المرحلة (15 ماب: " .. stg.nameEn .. ")", "OPEN_STAGES", nil, true)
+        addLobRow(2, "الطور السريع:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "LOBBY_CYCLE_MODE", 1, true)
+        addLobRow(3, "⚙️  إعدادات الغرفة المتقدمة  (3 أقسام · 16 خيار)", "OPEN_ROOM_CFG", nil, true)
+        addLobRow(4, "📋  نسخ الكود (" .. invCode .. ")  ·  🛡️ إصلاحات BODKA", "OPEN_TOOLS", nil, true)
+        addLobRow(5, "👤  ملفي والشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), "OPEN_PROFILE", nil, true)
+        addLobRow(6, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
 
-        local escHint = makeText(tree, "اضغط ESC للعودة للعب مباشرة  ·  G لإهداء الغرض لخويك", math.floor(14 * u), GREY)
-        if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 6 * lobGap + math.floor(4 * u)) end
-        drawNote(y0 + 6 * lobGap + math.floor(26 * u))
+        local escHint = makeText(tree, "ESC للعب  ·  Ctrl+C نسخ الكود  ·  F2 فك التعلّق  ·  G إهداء غرض", math.floor(14 * u), GREY)
+        if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 7 * lobGap + math.floor(2 * u)) end
+        drawNote(y0 + 7 * lobGap + math.floor(24 * u))
 
         -- Clean 3-Section Right Card: Rules + Roster + Compact Shortcuts
         local rx, ry, rw, rh = rightCardRect(lobW, fy + math.floor(26 * u), math.floor(545 * u))
@@ -1761,6 +1912,28 @@ function M.tickMenu(netState, prof, callbacks, gs)
         else
             injectedMenu = nil
         end
+        -- Second native Main Menu button: direct 1-click access to all 15 Unlocked Story + Secret Maps!
+        if injectedMenu and injectedMenu.entryBtn2 then
+            local okH2, hov2, prs2 = pcall(function()
+                if not isObj(injectedMenu.entryBtn2) then return false, false end
+                return injectedMenu.entryBtn2:IsHovered(), injectedMenu.entryBtn2:IsPressed()
+            end)
+            if okH2 then
+                if injectedMenu.lastHover2 ~= hov2 then
+                    injectedMenu.lastHover2 = hov2
+                    applyTextColor(injectedMenu.entryText2, hov2 and GOLD or CYAN)
+                    pcall(function()
+                        injectedMenu.entryBtn2:SetBackgroundColor(hov2 and { R = 0.03, G = 0.05, B = 0.08, A = 0.96 } or { R = 0.0, G = 0.0, B = 0.0, A = 0.0 })
+                    end)
+                end
+                if prs2 and (not injectedMenu.wasPressed2) then
+                    injectedMenu.wasPressed2 = true
+                    M.open("STAGES", prof)
+                elseif not prs2 then
+                    injectedMenu.wasPressed2 = false
+                end
+            end
+        end
     end
 
     -- Handle global inputs & menu inputs
@@ -1774,6 +1947,35 @@ function M.tickMenu(netState, prof, callbacks, gs)
             screen = "LOBBY"; selIdx = 1; drawnSig = ""
         elseif act == "OPEN_PROFILE" then
             screen = "PROFILE"; selIdx = 1; noteText = ""; drawnSig = ""
+        elseif act == "OPEN_STAGES" then
+            screen = "STAGES"; selIdx = 4; noteText = ""; drawnSig = ""
+        elseif act == "STAGE_TAB" then
+            stageTab = arg or 1; selIdx = stageTab; drawnSig = ""
+        elseif act == "PLAY_STAGE_ID" then
+            local sid = tonumber(arg) or 1
+            local stg = puppet.STAGES[sid] or puppet.STAGES[1]
+            if callbacks and callbacks.onSelectStagePlay then
+                M.close()
+                callbacks.onSelectStagePlay(sid, stg.map, stg.nameAr)
+            elseif callbacks and callbacks.onStartAct then
+                M.close()
+                callbacks.onStartAct(stg.map, stg.nameAr)
+            end
+        elseif act == "OPEN_TOOLS" then
+            if netState and netState.inviteCode and netState.inviteCode ~= "" then
+                ipc.clipSet(netState.inviteCode)
+                M.setNote("تم نسخ كود الغرفة (" .. netState.inviteCode .. ") للحافظة ✓", true)
+            else
+                noteText = ""
+            end
+            screen = "TOOLS"; selIdx = 1; drawnSig = ""
+        elseif act == "DO_UNSTUCK" then
+            M.close()
+            if callbacks and callbacks.onUnstuck then callbacks.onUnstuck() end
+        elseif act == "DO_RESCUE_ITEMS" then
+            if callbacks and callbacks.onRescueItems then callbacks.onRescueItems() end
+        elseif act == "DO_RESET_NGH" then
+            if callbacks and callbacks.onResetNeighbor then callbacks.onResetNeighbor() end
         elseif act == "OPEN_NAME" then
             nameReturnScreen = "HOME"
             screen = "NAME"; typedText = prof.name or ""; selIdx = 1; noteText = ""; drawnSig = ""
@@ -1941,6 +2143,8 @@ function M.tickMenu(netState, prof, callbacks, gs)
             if callbacks and callbacks.onAbilityX then callbacks.onAbilityX() end
         elseif tok == "QUICK_COMM" and (not menuOpen) then
             if callbacks and callbacks.onQuickComm then callbacks.onQuickComm() end
+        elseif tok == "UNSTUCK" and (not menuOpen) then
+            if callbacks and callbacks.onUnstuck then callbacks.onUnstuck() end
         elseif menuOpen then
             if tok == "UP" and #buttons > 0 then
                 for step = 1, #buttons do
@@ -1961,6 +2165,12 @@ function M.tickMenu(netState, prof, callbacks, gs)
                     elseif b.act == "CFG_TAB" then
                         local nxtTab = ((cfgTab - 1 + dir) % 3) + 1
                         doAction("CFG_TAB", nxtTab)
+                    elseif b.act == "STAGE_TAB" then
+                        local nxtTab = ((stageTab - 1 + dir) % 3) + 1
+                        doAction("STAGE_TAB", nxtTab)
+                    elseif screen == "STAGES" then
+                        local nxtTab = ((stageTab - 1 + dir) % 3) + 1
+                        doAction("STAGE_TAB", nxtTab)
                     elseif b.act == "CYCLE_CHAR" then
                         doAction("CYCLE_CHAR", dir)
                     elseif b.act == "LOBBY_CYCLE_MODE" then
@@ -1997,7 +2207,7 @@ function M.tickMenu(netState, prof, callbacks, gs)
                     doAction("GO_HOME")
                 elseif screen == "ROOM_CFG" then
                     doAction(cfgCreateMode and "GO_HOME" or "GO_LOBBY")
-                elseif screen == "PROFILE" then
+                elseif screen == "PROFILE" or screen == "STAGES" or screen == "TOOLS" then
                     local st = netState and netState.status or "IDLE"
                     doAction((st == "IN" or st == "CONNECTING") and "GO_LOBBY" or "GO_HOME")
                 else
@@ -2062,7 +2272,7 @@ function M.tickMenu(netState, prof, callbacks, gs)
     end
     local c = gs.cfg or {}
     local cfgSig = table.concat({
-        tostring(cfgTab), tostring(cfgCreateMode),
+        tostring(cfgTab), tostring(stageTab), tostring(cfgCreateMode),
         tostring(c.mode or ""), tostring(c.stageIdx or 1), tostring(c.neighborPick or ""),
         tostring(c.roundMin or 3), tostring(c.hideSec or 25), tostring(c.autoSwap),
         tostring(c.playerSpd or 395), tostring(c.neighborSpd or 485), tostring(c.jumpMult or 1.0),
@@ -2163,6 +2373,7 @@ end
 local hackOv = nil
 local hackRows = {}
 local hackSelIdx = 1
+local hackPage = 1 -- 1=Powers & Chaos, 2=Secret Spawns & Neighbor Chaos
 local hackLastSig = ""
 
 local scareOv = nil
@@ -2177,20 +2388,37 @@ local HACK_NEON_GRN = { R = 0.05,  G = 1.0,   B = 0.52,  A = 1.0 }
 local HACK_NEON_RED = { R = 1.0,   G = 0.22,  B = 0.35,  A = 1.0 }
 local HACK_NEON_CYN = { R = 0.20,  G = 0.92,  B = 1.0,   A = 1.0 }
 
-local HACK_ITEMS = {
-    { id = "ESP",       label = "[ESP] تتبّع شامل (اللاعبين + الجار)",      toggle = "esp",   danger = false },
-    { id = "FLY",       label = "[FLY] طيران حر (Space صعود / Ctrl نزول)",  toggle = "fly",   danger = false },
-    { id = "SPEED",     label = "[SPD] سرعة خارقة + قفزة فضائية",          toggle = "speed", danger = false },
-    { id = "GOD",       label = "[GOD] حصانة كاملة ضد الجار (لا تنمسك)",    toggle = "god",   danger = false },
-    { id = "FULLIMG",   label = "[IMG 6s] فجأة صورة اللوحات للكل 6 ثواني!", toggle = nil,     danger = true  },
-    { id = "JUMPSCARE", label = "[SCARE] جم سكير الجار المرعب للكل!",       toggle = nil,     danger = true  },
-    { id = "KILL_ALL",  label = "[KILL] ذبح / إمساك كل اللاعبين فوراً!",    toggle = nil,     danger = true  },
-    { id = "BOMB",      label = "[BOMB] قنابل وتفجير يطيرون بالسماء!",      toggle = nil,     danger = true  },
-    { id = "CHAOS",     label = "[CHAOS] تخريب البيت (أبواب+شبابيك+أقفال)", toggle = nil,     danger = true  },
-    { id = "BRING",     label = "[TP] سحب كل اللاعبين عندك الآن",           toggle = nil,     danger = false },
-    { id = "TP_NGH",    label = "[NGH] رمي الجار فوق رأس أخوياك!",          toggle = nil,     danger = true  },
-    { id = "FREEZE",    label = "[FRZ] تجميد / فك تجميد كل اللاعبين",       toggle = "frozenOthers", danger = true },
-    { id = "EXIT",      label = "[F3 / END] إيقاف وضع الهاك وإزالة الواجهة", toggle = nil,     danger = false },
+local HACK_PAGES = {
+    [1] = {
+        title = "[1/2] القوى والفوضى (◀ / ▶ للصفحة 2)",
+        items = {
+            { id = "ESP",       label = "[ESP] تتبّع شامل (اللاعبين + الجار)",      toggle = "esp",   danger = false },
+            { id = "FLY",       label = "[FLY] طيران حر (Space فوق / Ctrl تحت)",     toggle = "fly",   danger = false },
+            { id = "SPEED",     label = "[SPD] سرعة خارقة + قفزة فضائية",            toggle = "speed", danger = false },
+            { id = "GOD",       label = "[GOD] حصانة كاملة ضد الجار (لا تنمسك)",      toggle = "god",   danger = false },
+            { id = "FULLIMG",   label = "[IMG 6s] صورة اللوحات فل سكرين 6ث للكل!",   toggle = nil,     danger = true  },
+            { id = "JUMPSCARE", label = "[SCARE] جم سكير الجار المرعب للكل!",         toggle = nil,     danger = true  },
+            { id = "KILL_ALL",  label = "[KILL] ذبح / إمساك كل اللاعبين فوراً!",      toggle = nil,     danger = true  },
+            { id = "BOMB",      label = "[BOMB] قنابل وتفجير يطيرون بالسماء!",        toggle = nil,     danger = true  },
+            { id = "CHAOS",     label = "[CHAOS] تخريب البيت (أبواب+شبابيك+أقفال)",   toggle = nil,     danger = true  },
+            { id = "EXIT",      label = "[F3 / END] إيقاف وضع الهاك وإزالة الواجهة", toggle = nil,     danger = false },
+        },
+    },
+    [2] = {
+        title = "[2/2] الاستدعاءات والأسرار (◀ / ▶ للصفحة 1)",
+        items = {
+            { id = "BRING",      label = "[TP] سحب كل اللاعبين عندك الآن",             toggle = nil,            danger = false },
+            { id = "TP_NGH",     label = "[NGH] رمي الجار فوق رأس أخوياك + مطاردة!",    toggle = nil,            danger = true  },
+            { id = "FREEZE",     label = "[FRZ] تجميد / فك تجميد كل اللاعبين",          toggle = "frozenOthers", danger = true  },
+            { id = "TRIP_NGH",   label = "[TRIP] سقّط الجار على وجهه فجأة (MixerFall)", toggle = nil,            danger = true  },
+            { id = "SIZE_NGH",   label = "[SIZE] حجم الجار (عملاق 2.6x / قزم / طبيعي)", toggle = nil,            danger = true  },
+            { id = "SPAWN_TRAP", label = "[TRAP] زرع فخ دببة حقيقي قدامك!",             toggle = nil,            danger = true  },
+            { id = "SPAWN_ITEM", label = "[SPAWN] استدعاء أداة سرية",                   toggle = nil,            danger = false, dynamicSpawn = true },
+            { id = "CYCLE_SPN",  label = "[NEXT] تغيير الأداة المستدعاة ◀ ▶",           toggle = nil,            danger = false },
+            { id = "FIREWORKS",  label = "[FIRE] ألعاب نارية عملاقة وفوضى للكل!",       toggle = nil,            danger = true  },
+            { id = "EXIT",       label = "[F3 / END] إيقاف وضع الهاك وإزالة الواجهة",   toggle = nil,            danger = false },
+        },
+    },
 }
 
 function M.triggerFullScreenImage(durationSec)
@@ -2265,17 +2493,26 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
         return
     end
 
-    -- Process keyboard controls for the right-side hacker panel (UP / DOWN / ENTER / RIGHT)
+    local curPageObj = HACK_PAGES[hackPage] or HACK_PAGES[1]
+    local curItems = curPageObj.items
+
+    -- Process keyboard controls for the 2-page right-side hacker panel (UP / DOWN / LEFT / RIGHT / ENTER)
     if inputs and #inputs > 0 and (not menuOpen) then
         for _, tok in ipairs(inputs) do
             if tok == "UP" then
-                hackSelIdx = ((hackSelIdx - 2) % #HACK_ITEMS) + 1
+                hackSelIdx = ((hackSelIdx - 2) % #curItems) + 1
                 hackLastSig = ""
             elseif tok == "DOWN" then
-                hackSelIdx = (hackSelIdx % #HACK_ITEMS) + 1
+                hackSelIdx = (hackSelIdx % #curItems) + 1
                 hackLastSig = ""
-            elseif tok == "ENTER" or tok == "RIGHT" then
-                local it = HACK_ITEMS[hackSelIdx]
+            elseif tok == "LEFT" or tok == "RIGHT" then
+                hackPage = (hackPage == 1) and 2 or 1
+                curPageObj = HACK_PAGES[hackPage]
+                curItems = curPageObj.items
+                if hackSelIdx > #curItems then hackSelIdx = 1 end
+                hackLastSig = ""
+            elseif tok == "ENTER" then
+                local it = curItems[hackSelIdx]
                 if it and callbacks and callbacks.onHackAction then
                     callbacks.onHackAction(it.id)
                     hackLastSig = ""
@@ -2289,13 +2526,16 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
         return
     end
 
-    local sig = string.format("%d|%d|%d|%d|%d|%d",
-        hackSelIdx,
+    local spnIdx = hackState.spawnIdx or 1
+    local nghSc = hackState.nghScale or 1.0
+    local sig = string.format("%d|%d|%d|%d|%d|%d|%d|%d|%.2f",
+        hackPage, hackSelIdx,
         hackState.esp and 1 or 0,
         hackState.fly and 1 or 0,
         hackState.speed and 1 or 0,
         hackState.god and 1 or 0,
-        hackState.frozenOthers and 1 or 0
+        hackState.frozenOthers and 1 or 0,
+        spnIdx, nghSc
     )
     if isOverlayAlive(hackOv) and sig == hackLastSig then return end
     hackLastSig = sig
@@ -2312,10 +2552,10 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
 
     local vw, vh = getViewportScaledSize()
     local u = vh / 1080.0
-    local pw = math.floor(470 * u)
+    local pw = math.floor(490 * u)
     local px = math.floor(vw - pw - 22 * u)
     local py = math.floor(72 * u)
-    local ph = math.floor(820 * u)
+    local ph = math.floor(705 * u)
 
     -- Neon outer frame
     local frame = makeWidgetObj(hackOv.tree, "/Script/UMG.Border")
@@ -2334,18 +2574,21 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
     local hdr = makeWidgetObj(hackOv.tree, "/Script/UMG.Border")
     if hdr then
         pcall(function() hdr:SetBrushColor({ R = 0.02, G = 0.16, B = 0.09, A = 0.98 }); hdr:SetVisibility(3) end)
-        addToCanvas(hackOv.canvas, hdr, px, py, pw, math.floor(76 * u))
+        addToCanvas(hackOv.canvas, hdr, px, py, pw, math.floor(92 * u))
     end
-    local t1 = makeText(hackOv.tree, "// BODKA ROOT_OVERRIDE // HACK MODE", math.floor(19 * u), HACK_NEON_GRN)
-    if t1 then addToCanvas(hackOv.canvas, t1, px + math.floor(16 * u), py + math.floor(12 * u)) end
-    local t2 = makeText(hackOv.tree, "الأسهم (↑/↓) للاختيار · Enter للتنفيذ · F3 أو END للإزالة", math.floor(13 * u), HACK_NEON_CYN)
-    if t2 then addToCanvas(hackOv.canvas, t2, px + math.floor(16 * u), py + math.floor(42 * u)) end
+    local t1 = makeText(hackOv.tree, "// BODKA ROOT_OVERRIDE v5.0 // HACK", math.floor(19 * u), HACK_NEON_GRN)
+    if t1 then addToCanvas(hackOv.canvas, t1, px + math.floor(16 * u), py + math.floor(10 * u)) end
+    local tPage = makeText(hackOv.tree, curPageObj.title, math.floor(15 * u), GOLD)
+    if tPage then addToCanvas(hackOv.canvas, tPage, px + math.floor(16 * u), py + math.floor(38 * u)) end
+    local t2 = makeText(hackOv.tree, "↑/↓ اختيار · ◀/▶ صفحة · Enter تنفيذ · F3/END خروج", math.floor(12 * u), HACK_NEON_CYN)
+    if t2 then addToCanvas(hackOv.canvas, t2, px + math.floor(16 * u), py + math.floor(64 * u)) end
 
-    -- Render all 13 hacker rows cleanly
-    local rowY = py + math.floor(90 * u)
-    local rowH = math.floor(48 * u)
+    -- Render active page's 10 crisp rows
+    local rowY = py + math.floor(104 * u)
+    local rowH = math.floor(50 * u)
     local rowGap = math.floor(5 * u)
-    for i, it in ipairs(HACK_ITEMS) do
+    local spnObj = puppet.HACK_SPAWN_ITEMS[spnIdx] or puppet.HACK_SPAWN_ITEMS[1]
+    for i, it in ipairs(curItems) do
         local isSel = (i == hackSelIdx)
         local isOn = it.toggle and (hackState[it.toggle] == true)
         local bgCol = isSel and (it.danger and HACK_BG_DANG or HACK_BG_SEL) or HACK_BG_ROW
@@ -2353,6 +2596,12 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
         if rb then
             pcall(function() rb:SetBrushColor(bgCol); rb:SetVisibility(3) end)
             addToCanvas(hackOv.canvas, rb, px + math.floor(12 * u), rowY, pw - math.floor(24 * u), rowH)
+        end
+        local dispLbl = it.label
+        if it.dynamicSpawn and spnObj then
+            dispLbl = "[SPAWN] " .. spnObj.labelAr
+        elseif it.id == "SIZE_NGH" then
+            dispLbl = string.format("[SIZE] حجم الجار (حالي: %.1fx)", nghSc)
         end
         local statusTxt = ""
         if it.toggle then
@@ -2362,16 +2611,16 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
         end
         local txtCol = isSel and WHITE or (isOn and HACK_NEON_GRN or (it.danger and HACK_NEON_RED or { R = 0.86, G = 0.96, B = 0.90, A = 1.0 }))
         local prefix = isSel and "> " or "  "
-        local rtb = makeText(hackOv.tree, prefix .. it.label .. statusTxt, math.floor(16 * u), txtCol)
+        local rtb = makeText(hackOv.tree, prefix .. dispLbl .. statusTxt, math.floor(16 * u), txtCol)
         if rtb then
-            addToCanvas(hackOv.canvas, rtb, px + math.floor(22 * u), rowY + math.floor(11 * u))
+            addToCanvas(hackOv.canvas, rtb, px + math.floor(22 * u), rowY + math.floor(12 * u))
         end
         rowY = rowY + rowH + rowGap
     end
 
     -- Footer indicator
-    local ft = makeText(hackOv.tree, "STATUS: ACTIVE | PRESS [F3] OR [END] TO WIPE & EXIT", math.floor(13 * u), HACK_NEON_RED)
-    if ft then addToCanvas(hackOv.canvas, ft, px + math.floor(18 * u), py + ph - math.floor(30 * u)) end
+    local ft = makeText(hackOv.tree, "ROOT ACTIVE | PRESS [F3] OR [END] TO WIPE & EXIT", math.floor(13 * u), HACK_NEON_RED)
+    if ft then addToCanvas(hackOv.canvas, ft, px + math.floor(18 * u), py + ph - math.floor(32 * u)) end
 end
 
 function M.onWorldChanged()

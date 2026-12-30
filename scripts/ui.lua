@@ -1104,9 +1104,9 @@ local function rebuildScreen(netState, prof, gs)
     elseif screen == "TOOLS" then
         local tW = math.min(math.floor(650 * u), math.floor(vw * 0.48))
         panelW = tW
-        local fy = math.floor(78 * u)
-        local tGap = math.floor(54 * u)
-        drawFrame(fy, math.floor(114 * u) + 5 * tGap + math.floor(46 * u), "مركز إصلاح وحماية BODKA v" .. ipc.MOD_VERSION)
+        local fy = math.floor(66 * u)
+        local tGap = math.floor(50 * u)
+        drawFrame(fy, math.floor(114 * u) + 6 * tGap + math.floor(46 * u), "مركز إصلاح وحماية BODKA v" .. ipc.MOD_VERSION)
 
         local sub = makeText(tree, "أدوات فورية لإصلاح قلتشات وأخطاء هلو نيبر الأصلية:", smallFont, GREEN)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(64 * u)) end
@@ -1115,9 +1115,10 @@ local function rebuildScreen(netState, prof, gs)
         addRow(y0 + 0 * tGap, "🛟  فك التعلّق الآن  (Unstuck — F2)", "DO_UNSTUCK", nil, true)
         addRow(y0 + 1 * tGap, "🔑  إنقاذ المفاتيح والأغراض الساقطة تحت الأرض", "DO_RESCUE_ITEMS", nil, true)
         addRow(y0 + 2 * tGap, "🔄  إعادة الجار لبيته وإصلاح مساره", "DO_RESET_NGH", nil, true)
-        addRow(y0 + 3 * tGap, "🔍  فحص التحديثات التلقائية  (v" .. ipc.MOD_VERSION .. ")", "CHECK_UPDATE", nil, true)
-        addRow(y0 + 4 * tGap, "◀  رجوع", connected and "GO_LOBBY" or "GO_HOME", nil, true)
-        drawNote(y0 + 5 * tGap + math.floor(6 * u))
+        addRow(y0 + 3 * tGap, "☁️  تصفير حالة العالم بالسيرفر  (Reset World)", "DO_RESET_WORLD", nil, true)
+        addRow(y0 + 4 * tGap, "🔍  فحص التحديثات التلقائية  (v" .. ipc.MOD_VERSION .. ")", "CHECK_UPDATE", nil, true)
+        addRow(y0 + 5 * tGap, "◀  رجوع", connected and "GO_LOBBY" or "GO_HOME", nil, true)
+        drawNote(y0 + 6 * tGap + math.floor(6 * u))
 
         local rx, ry, rw, rh = rightCardRect(tW, fy + math.floor(24 * u), math.floor(420 * u))
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
@@ -1976,6 +1977,8 @@ function M.tickMenu(netState, prof, callbacks, gs)
             if callbacks and callbacks.onRescueItems then callbacks.onRescueItems() end
         elseif act == "DO_RESET_NGH" then
             if callbacks and callbacks.onResetNeighbor then callbacks.onResetNeighbor() end
+        elseif act == "DO_RESET_WORLD" then
+            if callbacks and callbacks.onResetServerWorld then callbacks.onResetServerWorld() end
         elseif act == "OPEN_NAME" then
             nameReturnScreen = "HOME"
             screen = "NAME"; typedText = prof.name or ""; selIdx = 1; noteText = ""; drawnSig = ""

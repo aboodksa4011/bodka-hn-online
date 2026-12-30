@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "5.0.0",
-    "notes":  "BODKA Official Edition v5.0: 15 Unlocked Story+Secret Maps, Vanilla Glitch Guard, Redesigned Official Main Menu, Omni-Neighbor AI, Shadow Thing char, \u0026 2-Page Kx20 Secret Hack Mode"
+    "version":  "6.0.0",
+    "notes":  "BODKA Server-Authoritative World Engine v6.0: Zero-Crash SimpleMoveToLocation Neighbor AI + Persistent Cloudflare RoomShard Doors/Objects/Locks/Neighbor Sync + SRV_AUTH"
 }

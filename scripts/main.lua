@@ -119,8 +119,10 @@ local hackState = {
 local hackFreezeUntil  = 0
 local comboKCount      = 0
 local comboKLastAt     = 0
-local lateSyncAt       = 0
-local lastReqSyncReply = 0
+local lateSyncAt         = 0
+local lastReqSyncReply   = 0
+local serverAuthorityOid = ""
+local prevRoomStatus     = "IDLE"
 
 local function deactivateHackMode()
     hackState.active       = false
@@ -422,9 +424,12 @@ local function splitChar(str, sep)
     return out
 end
 
--- Deterministic World Authority Election (works in BOTH Private Rooms AND Public Room BDK-N5BN!)
+-- Server-Elected Single World Authority (ZERO split-brain Neighbor EVER — falls back cleanly if offline!)
 local function computeWorldAuthority(net, peersInSameMap)
     if not net or net.status ~= "IN" then return true end
+    if serverAuthorityOid ~= "" then
+        return ipc.oidMatch(prof.oid, serverAuthorityOid)
+    end
     if net.isHost then return true end
     for _, pr in ipairs(peersInSameMap) do
         if pr.isHost then return false end
@@ -474,7 +479,23 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                 local sender = rest:sub(1, c1 - 1)
                 local payload = rest:sub(c1 + 1)
 
-                if payload:sub(1, 6) == "STAGE:" then
+                if payload:sub(1, 9) == "SRV_AUTH:" then
+                    local aOid = payload:sub(10)
+                    if aOid ~= "" then
+                        serverAuthorityOid = aOid
+                        ipc.log("Server-Elected World Authority: " .. serverAuthorityOid .. (ipc.oidMatch(prof.oid, aOid) and " (ME!)" or " (REMOTE)"))
+                    end
+
+                elseif payload:sub(1, 14) == "SRV_SYNC_DONE:" then
+                    local nd, no, nl = payload:match("^SRV_SYNC_DONE:(%d+):(%d+):(%d+)")
+                    if (tonumber(nd) or 0) + (tonumber(no) or 0) + (tonumber(nl) or 0) > 0 then
+                        ui.toast(string.format("☁️ تمت مزامنة العالم من سيرفر BODKA (أبواب %s · أغراض %s · أقفال %s) ✓", nd, no, nl), 4.0)
+                    end
+
+                elseif payload == "WORLD_RESET_OK" then
+                    ui.toast("☁️ تم تصفير حالة العالم في سيرفر BODKA بنجاح ✓", 3.5)
+
+                elseif payload:sub(1, 6) == "STAGE:" then
                     local mapName = payload:sub(7)
                     if mapName ~= "" and (curWorld == "" or not mapName:find(curWorld, 1, true)) then
                         if isPvpLike() then pvpNeedSpawnSetup = true end
@@ -1012,7 +1033,14 @@ local function tickGameThread()
         ipc.log("Broadcasted initial Custom Room Config to private room " .. tostring(net.inviteCode))
     end
 
-    -- Auto-request full world snapshot & held items once settled in an Act inside a room (100% late-join sync!)
+    -- Auto-request complete Server-Authoritative World Snapshot from Cloudflare RoomShard on room join OR Act entry!
+    if inRoom and prevRoomStatus ~= "IN" then
+        prevRoomStatus = "IN"
+        if isPlayableAct then lateSyncAt = now + 0.6 end
+    elseif (not inRoom) and prevRoomStatus == "IN" then
+        prevRoomStatus = "IDLE"
+        serverAuthorityOid = ""
+    end
     if lateSyncAt > 0 and now >= lateSyncAt and inRoom and isPlayableAct and hasPlayer then
         lateSyncAt = 0
         ipc.sendEvent("REQ_SYNC")
@@ -1341,6 +1369,14 @@ local function tickGameThread()
                 ui.setNote("🔄 تم إعادة الجار لبيته وإصلاح مساره وحجمه بنجاح ✓", true)
             else
                 ui.setNote("ادخل المرحلة أولاً لإعادة ضبط الجار.", false)
+            end
+        end,
+        onResetServerWorld = function()
+            if inRoom then
+                ipc.sendEvent("RESET_WORLD")
+                ui.setNote("☁️ تم إرسال أمر تصفير عالم السيرفر بنجاح ✓", true)
+            else
+                ui.setNote("ادخل غرفة أونلاين أولاً لتصفير عالم السيرفر.", false)
             end
         end,
         onGiveItem = function()

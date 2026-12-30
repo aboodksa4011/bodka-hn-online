@@ -3,6 +3,7 @@ local M = {}
 
 M.OFFICIAL_ROOM_ID = "srv_fba487e461"
 M.OFFICIAL_CODE    = "BDK-N5BN"
+M.DIAG_ROOM_ID     = "rm_526010eb9c"
 
 local tx = nil
 local rx = nil
@@ -103,6 +104,10 @@ function M.joinPublic(name, oid)
     return rawCmd("PUBLIC|" .. M.OFFICIAL_ROOM_ID .. "|" .. sanitizeArg(name) .. "|" .. sanitizeArg(oid))
 end
 
+function M.joinRoomId(roomId, name, oid)
+    return rawCmd("PUBLIC|" .. sanitizeArg(roomId) .. "|" .. sanitizeArg(name) .. "|" .. sanitizeArg(oid))
+end
+
 function M.leave()
     return rawCmd("LEAVE")
 end
@@ -119,7 +124,7 @@ function M.checkUpdate()
     return rawCmd("UPDATE")
 end
 
-M.MOD_VERSION = "1.1.3"
+M.MOD_VERSION = "1.1.4"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)

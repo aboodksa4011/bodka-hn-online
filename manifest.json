@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "1.1.3",
-    "notes":  "Hotfix: remove startup LoadAsset horn crash; keep M hotkey + EditableTextBox + UIOnly lock"
+    "version":  "1.1.4",
+    "notes":  "2-phase mod self-test diagnostics + WndProc-free arrows/Enter/Esc + EditableTextBox M-key \u0026 GameAndUIEx focus fix"
 }

@@ -51,31 +51,35 @@ local function getViewportScaledSize()
 end
 
 -- Create a standalone LevelSequenceBurnIn UserWidget overlay with a root CanvasPanel
+local lastOvErr = "none"
 local function createOverlay(zOrder)
     local w = puppet.getWorld(true)
     local pc = puppet.getPlayerController(true)
     local wbl = puppet.loadAsset("/Script/UMG.Default__WidgetBlueprintLibrary")
     local cls = StaticFindObject("/Script/LevelSequence.LevelSequenceBurnIn")
     if not w or not pc or not wbl or not cls or not cls:IsValid() then
-        ipc.log(string.format("createOverlay skipped: w=%s pc=%s wbl=%s cls=%s",
-            tostring(w ~= nil), tostring(pc ~= nil), tostring(wbl ~= nil), tostring(cls and cls:IsValid())))
+        lastOvErr = string.format("w=%d_pc=%d_wbl=%d_cls=%d", w and 1 or 0, pc and 1 or 0, wbl and 1 or 0, (cls and cls:IsValid()) and 1 or 0)
+        ipc.log("createOverlay skipped: " .. lastOvErr)
         return nil
     end
 
     local ok, widget = pcall(function() return wbl:Create(w, cls, pc) end)
     if not ok or not widget or not widget:IsValid() then
+        lastOvErr = "CreateFail:" .. tostring(widget):sub(1, 36)
         ipc.log("createOverlay WidgetBlueprintLibrary:Create failed: " .. tostring(widget))
         return nil
     end
 
     local okT, tree = pcall(function() return widget.WidgetTree end)
     if not okT or not tree or not tree:IsValid() then
+        lastOvErr = "NoWidgetTree"
         ipc.log("createOverlay missing WidgetTree")
         return nil
     end
 
     local canvas = makeWidgetObj(tree, "/Script/UMG.CanvasPanel")
     if not canvas then
+        lastOvErr = "NoCanvas"
         ipc.log("createOverlay failed spawning CanvasPanel")
         return nil
     end
@@ -86,6 +90,7 @@ local function createOverlay(zOrder)
         widget:SetVisibility(0)
     end)
 
+    lastOvErr = "ok"
     return { widget = widget, tree = tree, canvas = canvas, worldAddr = objAddr(w) }
 end
 
@@ -561,9 +566,10 @@ local function lockMenuInput(enable)
             hiddenNativeMenu = nat
             pcall(function() nat:SetVisibility(1) end) -- Collapsed
         end
-        -- Lock UE4 input strictly to our BODKA overlay widget!
+        -- Use GameAndUIEx focused on our overlay/textbox (never deadlocks input even on UE 4.20!)
         if pc and wbl and isOverlayAlive(menuOv) then
-            pcall(function() wbl:SetInputMode_UIOnlyEx(pc, menuOv.widget, 0) end)
+            local focusW = (activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid()) and activeTextBox or menuOv.widget
+            pcall(function() wbl:SetInputMode_GameAndUIEx(pc, focusW, 0, false) end)
         end
     else
         -- Restore underlying Hello Neighbor menu if we hid it!
@@ -603,15 +609,56 @@ local function destroyPreview()
     end
 end
 
+local diagStats = { openCnt = 0, buildOk = 0, buildFail = 0 }
+
 function M.isOpen()
     return menuOpen
 end
 
--- NEVER trap keyboard via WndProc when native EditableTextBox is active (so UE4 handles Arabic/English/Backspace/Paste natively!)
+function M.isTyping()
+    return menuOpen and (screen == "NAME" or screen == "JOIN")
+end
+
+function M.getDiagInfo()
+    local vw, vh = getViewportScaledSize()
+    local nat = findVisibleNativeMenu()
+    local injOk = (injectedMenu ~= nil and injectedMenu.entryBtn ~= nil and pcall(function() return injectedMenu.entryBtn:IsValid() end))
+    return {
+        vp = string.format("%.0fx%.0f", vw, vh),
+        natFound = (nat ~= nil),
+        natInjected = (injOk == true),
+        fontOk = (Look.normalFont ~= nil and pcall(function() return Look.normalFont:IsValid() end) and Look.normalFont:IsValid()),
+        ovAlive = isOverlayAlive(menuOv),
+        screen = screen,
+        openCnt = diagStats.openCnt,
+        buildOk = diagStats.buildOk,
+        buildFail = diagStats.buildFail,
+        ovErr = lastOvErr,
+    }
+end
+
+-- Test spawning Overlay + EditableTextBox once without leaving anything visible
+function M.runUiSelfTest()
+    ensureLookAssets()
+    local ov = createOverlay(85)
+    if not ov then return "ov=FAIL(" .. tostring(lastOvErr) .. ")" end
+    local etb = makeWidgetObj(ov.tree, "/Script/UMG.EditableTextBox")
+    local tb  = makeText(ov.tree, "BODKA SELF TEST", 24, WHITE)
+    local got = ""
+    if tb then pcall(function() got = tb:GetText():ToString() end) end
+    pcall(function()
+        ov.canvas:ClearChildren()
+        ov.widget:RemoveFromViewport()
+    end)
+    return string.format("ov=OK_etb=%d_tb=%d_got=%d", etb and 1 or 0, tb and 1 or 0, #got)
+end
+
+-- When native EditableTextBox is active, return mode 1 so WndProc lets ALL letters (including 'M'!) pass to UE4,
+-- while Enter submits and F8 still toggles!
 function M.keyMode()
     if not (menuOpen and isOverlayAlive(menuOv)) then return 0 end
     if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
-        return 0
+        return 1
     end
     return 2
 end
@@ -623,6 +670,7 @@ function M.setNote(msg, ok)
 end
 
 function M.open(targetScreen, prof)
+    diagStats.openCnt = diagStats.openCnt + 1
     if targetScreen then
         screen = targetScreen
     elseif (prof.name or "") == "" then
@@ -671,14 +719,15 @@ end
 -- Build the current Online screen in 100% responsive, zero-overlap Hello Neighbor painterly style!
 local function rebuildScreen(netState, prof)
     local ov = ensureMenuOverlay()
-    if not ov then return false end
+    if not ov then
+        diagStats.buildFail = diagStats.buildFail + 1
+        return false
+    end
     ensureLookAssets()
 
     pcall(function() ov.canvas:ClearChildren() end)
     buttons = {}
     activeTextBox = nil
-    -- Re-assert UIOnly input lock so Hello Neighbor underneath stays 100% locked out while BODKA menu is open!
-    lockMenuInput(true)
 
     local vw, vh = getViewportScaledSize()
     local u = vh / 1080.0
@@ -771,8 +820,8 @@ local function rebuildScreen(netState, prof)
         end
     end
 
-    local connected = netState and (netState.status == "IN" or netState.status == "CONNECTING")
-    local st = netState and netState.status or "IDLE"
+    local connected = netState and (netState.roomId ~= ipc.DIAG_ROOM_ID) and (netState.status == "IN" or netState.status == "CONNECTING")
+    local st = (netState and netState.roomId ~= ipc.DIAG_ROOM_ID) and netState.status or "IDLE"
 
     if screen == "NAME" then
         local fy = topY + math.floor(110 * u)
@@ -932,6 +981,12 @@ local function rebuildScreen(netState, prof)
     for i, b in ipairs(buttons) do
         styleButton(b.btn, i == selIdx, b.enabled, b.tb, b.bgImg)
     end
+    -- Apply GameAndUIEx focus AFTER drawInputBox() created activeTextBox so EditableTextBox gets direct focus!
+    lockMenuInput(true)
+    if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+        pcall(function() activeTextBox:SetKeyboardFocus() end)
+    end
+    diagStats.buildOk = diagStats.buildOk + 1
     ipc.log(string.format("Built UI screen=%s buttons=%d viewport=%.0fx%.0f", tostring(screen), #buttons, vw, vh))
     return true
 end
@@ -1076,7 +1131,7 @@ end
 
 -- Update top HUD, toast, AND 3D floating name tags above every friend + ping markers!
 function M.tickHudAndTags(netState, markers, prof)
-    local inRoom = netState and (netState.status == "IN" or netState.status == "CONNECTING")
+    local inRoom = netState and (netState.roomId ~= ipc.DIAG_ROOM_ID) and (netState.status == "IN" or netState.status == "CONNECTING")
     local now = os.clock()
     local showToast = (toastMsg ~= "" and now < toastUntil)
 
@@ -1264,8 +1319,9 @@ function M.tickMenu(netState, prof, callbacks)
             end
             if pressed and (not injectedMenu.wasPressed) then
                 injectedMenu.wasPressed = true
-                local st = netState and netState.status or "IDLE"
-                if st == "IN" or st == "CONNECTING" then
+                local isReal = netState and (netState.roomId ~= ipc.DIAG_ROOM_ID) and (netState.status == "IN" or netState.status == "CONNECTING")
+                if netState and netState.roomId == ipc.DIAG_ROOM_ID then ipc.leave() end
+                if isReal then
                     M.open("LOBBY", prof)
                 else
                     M.open(nil, prof)
@@ -1375,11 +1431,12 @@ function M.tickMenu(netState, prof, callbacks)
     end
 
     for _, tok in ipairs(inputs) do
+        local isReal = netState and (netState.roomId ~= ipc.DIAG_ROOM_ID) and (netState.status == "IN" or netState.status == "CONNECTING")
         if tok == "M_OPEN" then
             if (not menuOpen) and (now - lastToggleAt >= 0.35) then
                 lastToggleAt = now
-                local st = netState and netState.status or "IDLE"
-                M.open((st == "IN" or st == "CONNECTING") and "LOBBY" or nil, prof)
+                if netState and netState.roomId == ipc.DIAG_ROOM_ID then ipc.leave() end
+                M.open(isReal and "LOBBY" or nil, prof)
             end
         elseif tok == "F8" then
             if now - lastToggleAt >= 0.35 then
@@ -1387,8 +1444,8 @@ function M.tickMenu(netState, prof, callbacks)
                 if menuOpen then
                     M.close()
                 else
-                    local st = netState and netState.status or "IDLE"
-                    M.open((st == "IN" or st == "CONNECTING") and "LOBBY" or nil, prof)
+                    if netState and netState.roomId == ipc.DIAG_ROOM_ID then ipc.leave() end
+                    M.open(isReal and "LOBBY" or nil, prof)
                 end
             end
         elseif tok == "F9" and (not menuOpen) then
@@ -1457,7 +1514,7 @@ function M.tickMenu(netState, prof, callbacks)
     end
 
     -- Auto-transition Join -> Lobby once connected!
-    if menuOpen and screen == "JOIN" and netState and netState.status == "IN" then
+    if menuOpen and screen == "JOIN" and netState and netState.roomId ~= ipc.DIAG_ROOM_ID and netState.status == "IN" then
         M.setNote("تم الدخول للغرفة بنجاح! ✓", true)
         screen = "LOBBY"
         selIdx = 1

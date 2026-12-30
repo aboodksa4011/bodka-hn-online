@@ -4,7 +4,7 @@ local puppet = require("puppet")
 local ui     = require("ui")
 
 ipc.resetLog()
-ipc.log("Starting BODKA Hello Neighbor Online v1.0...")
+ipc.log("Starting BODKA Hello Neighbor Online v" .. tostring(ipc.MOD_VERSION) .. "...")
 
 local prof = ipc.loadProfile()
 ipc.log(string.format("Profile loaded: name='%s' charId=%d oid=%s", prof.name, prof.charId, prof.oid))
@@ -17,11 +17,14 @@ local inFlight      = false
 local lastNetState  = nil
 local pendingKeys   = {}
 local lastKeyAt     = {}
+local rkKeyCount    = 0
+local wpKeyCount    = 0
 
 local function queueKey(tok)
     local now = os.clock()
     if lastKeyAt[tok] and (now - lastKeyAt[tok]) < 0.25 then return end
     lastKeyAt[tok] = now
+    rkKeyCount = rkKeyCount + 1
     pendingKeys[#pendingKeys + 1] = tok
 end
 
@@ -49,12 +52,111 @@ end
 bindKeySafe("M", Key and Key.M, nil, "M_OPEN", true)
 bindKeySafe("F8", Key and Key.F8, nil, "F8", false)
 bindKeySafe("F4", Key and Key.F4, nil, "F8", false)
-bindKeySafe("INS", Key and Key.INSERT, nil, "F8", false)
 bindKeySafe("Ctrl+O", Key and Key.O, ModifierKey and { ModifierKey.CONTROL }, "F8", false)
 bindKeySafe("F6", Key and Key.F6, nil, "F6", true)
 bindKeySafe("F7", Key and Key.F7, nil, "F7", true)
 bindKeySafe("F9", Key and Key.F9, nil, "F9", true)
+
+-- WndProc-independent menu navigation via RegisterKeyBind (works even if WndProc hook is blocked!)
+local function bindMenuKey(label, keyVal, tok)
+    if not keyVal then return end
+    local ok = pcall(function()
+        RegisterKeyBind(keyVal, function()
+            if ui.isOpen() and (not ui.isTyping()) then
+                queueKey(tok)
+            elseif tok == "BACK" and ui.isOpen() then
+                queueKey("BACK")
+            end
+        end)
+    end)
+    if ok then regKeys[#regKeys + 1] = label end
+end
+bindMenuKey("UP", Key and Key.UP_ARROW, "UP")
+bindMenuKey("DN", Key and Key.DOWN_ARROW, "DOWN")
+bindMenuKey("ENT", Key and Key.RETURN, "ENTER")
+bindMenuKey("ESC", Key and Key.ESCAPE, "BACK")
 ipc.log("Registered hotkeys: " .. table.concat(regKeys, ", "))
+
+-- ============================================================================
+-- MOD-ONLY STARTUP DIAGNOSTIC SELF-TEST (strictly Hello Neighbor mod health!)
+-- Runs Phase 1 ("boot") at ~4.5s and Phase 2 ("menu") 3s after entering Main Menu,
+-- saves bodka_hn_diag_report.txt locally, uploads one compact health line to our
+-- private diag room, and immediately disconnects cleanly.
+-- ============================================================================
+local diagState = "PENDING" -- PENDING -> CONNECTING -> SENT -> DONE
+local diagPhase = "boot"
+local diagSentBoot = false
+local diagSentMenu = false
+local diagStartAt = os.clock() + 4.5
+local diagMenuEnteredAt = 0
+local diagConnectAt = 0
+local diagPayload = ""
+local lastLuaErr = "none"
+local tickCounter = 0
+
+local function fileExistsRel(rel)
+    local f = io.open(rel, "rb")
+    if f then f:close(); return true end
+    return false
+end
+
+local function buildDiagReport(phase, curWorld, net)
+    local gsOk  = (puppet.gameplayStatics() ~= nil)
+    local wblOk = (puppet.loadAsset("/Script/UMG.Default__WidgetBlueprintLibrary") ~= nil)
+    local wllOk = (puppet.loadAsset("/Script/UMG.Default__WidgetLayoutLibrary") ~= nil)
+    local pcOk  = (puppet.getPlayerController(true) ~= nil)
+    local uiRes = "skip"
+    pcall(function() uiRes = ui.runUiSelfTest() end)
+    local info = {}
+    pcall(function() info = ui.getDiagInfo() end)
+
+    -- Check if leftover mod DLLs exist in outer Hello Neighbor root folder
+    local outerX = fileExistsRel("..\\..\\..\\XINPUT1_3.dll")
+    local outerD = fileExistsRel("..\\..\\..\\dwmapi.dll")
+    local outerU = fileExistsRel("..\\..\\..\\UE4SS.dll")
+
+    local summary = string.format(
+        "DIAG|ph=%s|v=%s|oid=%s|nm=%s|w=%s|tk=%d|vp=%s|gs=%d|wbl=%d|wll=%d|pc=%d|fnt=%d|nat=%d|inj=%d|op=%d|bok=%d|bfl=%d|ove=%s|rk=%d|wp=%d|out=%d%d%d|%s|k=%s|err=%s",
+        tostring(phase),
+        tostring(ipc.MOD_VERSION),
+        tostring(prof.oid or ""),
+        tostring(prof.name ~= "" and prof.name or "EMPTY"),
+        tostring(curWorld or ""),
+        tickCounter,
+        tostring(info.vp or "?"),
+        gsOk and 1 or 0,
+        wblOk and 1 or 0,
+        wllOk and 1 or 0,
+        pcOk and 1 or 0,
+        info.fontOk and 1 or 0,
+        info.natFound and 1 or 0,
+        info.natInjected and 1 or 0,
+        tonumber(info.openCnt) or 0,
+        tonumber(info.buildOk) or 0,
+        tonumber(info.buildFail) or 0,
+        tostring(info.ovErr or "none"):gsub("[\r\n|; ]", "_"):sub(1, 24),
+        rkKeyCount,
+        wpKeyCount,
+        outerX and 1 or 0,
+        outerD and 1 or 0,
+        outerU and 1 or 0,
+        tostring(uiRes),
+        table.concat(regKeys, "+"),
+        tostring(lastLuaErr):gsub("[\r\n|;]", " "):sub(1, 70)
+    )
+
+    -- Write full transparent local diagnostic file inside Win64\
+    local rf = io.open("bodka_hn_diag_report.txt", diagSentBoot and "a" or "w")
+    if rf then
+        if not diagSentBoot then
+            rf:write("=== BODKA HELLO NEIGHBOR MOD SELF-TEST REPORT ===\n")
+        end
+        rf:write("[" .. os.date("%Y-%m-%d %H:%M:%S") .. "] " .. summary .. "\n")
+        rf:close()
+    end
+    ipc.log("SELF_TEST(" .. tostring(phase) .. "): " .. summary)
+    return summary
+end
 
 local function playHornSound()
     -- Safe audio test only when clicked manually inside menu (never calls LoadAsset on startup!)
@@ -142,6 +244,7 @@ local function handleSyncEvents(events, isHost)
 end
 
 local function tickGameThread()
+    tickCounter = tickCounter + 1
     local now = os.clock()
     local dt = math.min(math.max(now - lastTickTime, 0.005), 0.25)
     lastTickTime = now
@@ -153,6 +256,9 @@ local function tickGameThread()
         lastWorldName = curWorld
         ui.onWorldChanged()
         clearAllPuppets()
+        if curWorld == "Menu" then
+            diagMenuEnteredAt = now
+        end
     end
 
     local isHost = lastNetState and lastNetState.isHost or false
@@ -160,14 +266,61 @@ local function tickGameThread()
     local net = ipc.tick(ui.keyMode(), myPose)
     if not net then return end
 
-    -- Merge UE4SS RegisterKeyBind hotkeys (deduped against WndProc within 0.25s!)
-    if #pendingKeys > 0 then
-        local hasF8FromWnd = false
-        for _, t in ipairs(net.inputs) do
-            if t == "F8" then hasF8FromWnd = true end
+    -- Track WndProc key events received before merging RegisterKeyBind keys
+    if net.inputs and #net.inputs > 0 then
+        wpKeyCount = wpKeyCount + #net.inputs
+    end
+
+    -- Trigger Phase 2 ("menu") diagnostic 3.5s after entering Main Menu once boot diag finished
+    if diagState == "DONE" and diagSentBoot and (not diagSentMenu) and curWorld == "Menu" and diagMenuEnteredAt > 0 and (now - diagMenuEnteredAt) >= 3.5 then
+        if net.status == "IDLE" then
+            diagPhase = "menu"
+            diagState = "PENDING"
+            diagStartAt = now
         end
+    end
+
+    -- Run mod-only diagnostic self-test (only when player is idle & not in a real game room)
+    if diagState == "PENDING" and now >= diagStartAt and curWorld ~= "" then
+        if net.status == "IDLE" and (not ui.isOpen()) then
+            diagPayload = buildDiagReport(diagPhase, curWorld, net)
+            if diagPhase == "boot" then diagSentBoot = true else diagSentMenu = true end
+            diagState = "CONNECTING"
+            diagConnectAt = now
+            ipc.joinRoomId(ipc.DIAG_ROOM_ID, "Diag_" .. (prof.oid or "0"), "diag_" .. (prof.oid or "0"))
+        elseif net.status == "IDLE" and diagPhase == "menu" then
+            -- Even if menu is open, still capture & upload once briefly if player hasn't joined any room yet
+            diagPayload = buildDiagReport(diagPhase, curWorld, net)
+            diagSentMenu = true
+            diagState = "CONNECTING"
+            diagConnectAt = now
+            ipc.joinRoomId(ipc.DIAG_ROOM_ID, "Diag_" .. (prof.oid or "0"), "diag_" .. (prof.oid or "0"))
+        else
+            diagPayload = buildDiagReport(diagPhase, curWorld, net)
+            if diagPhase == "boot" then diagSentBoot = true else diagSentMenu = true end
+            diagState = "DONE"
+        end
+    elseif diagState == "CONNECTING" then
+        if net.status == "IN" and net.roomId == ipc.DIAG_ROOM_ID then
+            ipc.sendEvent(diagPayload)
+            diagState = "SENT"
+            diagConnectAt = now
+        elseif (now - diagConnectAt) > 6.5 then
+            if net.roomId == ipc.DIAG_ROOM_ID then ipc.leave() end
+            diagState = "DONE"
+        end
+    elseif diagState == "SENT" and (now - diagConnectAt) >= 0.8 then
+        if net.roomId == ipc.DIAG_ROOM_ID then ipc.leave() end
+        ipc.log("Diagnostic report (" .. tostring(diagPhase) .. ") uploaded & disconnected cleanly.")
+        diagState = "DONE"
+    end
+
+    -- Merge UE4SS RegisterKeyBind hotkeys (deduped against WndProc!)
+    if #pendingKeys > 0 then
+        local seenWnd = {}
+        for _, t in ipairs(net.inputs) do seenWnd[t] = true end
         for _, pk in ipairs(pendingKeys) do
-            if not (pk == "F8" and hasF8FromWnd) then
+            if not seenWnd[pk] then
                 net.inputs[#net.inputs + 1] = pk
             end
         end
@@ -175,7 +328,8 @@ local function tickGameThread()
     end
     lastNetState = net
 
-    local inRoom = (net.status == "IN")
+    local isDiagRoom = (net.roomId == ipc.DIAG_ROOM_ID)
+    local inRoom = (net.status == "IN") and (not isDiagRoom)
     local hasPlayer = (myPose ~= nil)
 
     -- Keep game unpaused while in multiplayer gameplay so friends stay live
@@ -183,8 +337,8 @@ local function tickGameThread()
         puppet.keepRunning()
     end
 
-    -- Process incoming sync events (Stage changes, Neighbor AI, Doors, Pings, Joins)
-    if #net.events > 0 then
+    -- Process incoming sync events (Stage changes, Neighbor AI, Doors, Pings, Joins) — skip diag room noise!
+    if #net.events > 0 and (not isDiagRoom) then
         handleSyncEvents(net.events, net.isHost)
     end
 
@@ -319,7 +473,8 @@ LoopAsync(33, function()
     ExecuteInGameThread(function()
         local ok, err = pcall(tickGameThread)
         if not ok then
-            ipc.log("TICK ERR: " .. tostring(err))
+            lastLuaErr = tostring(err)
+            ipc.log("TICK ERR: " .. lastLuaErr)
         end
         inFlight = false
     end)

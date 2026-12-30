@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "6.1.0",
-    "notes":  "BODKA Live Engine v6.1.0: Hidden vs Original Mode + Public/Private Rooms + Smooth Zero-Oscillation Neighbor + Live In-Game Hot-Reload \u0026 Telemetry"
+    "version":  "6.1.1",
+    "notes":  "Hotfix v6.1.1: Strict UClass/UWorld SpawnActor Guard eliminating UE4SS!0x4bddae (0x100000031) crash in Hack Mode item/firework spawning"
 }

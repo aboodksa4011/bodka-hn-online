@@ -3105,17 +3105,57 @@ function M.hackSetNeighborScale(scaleVal)
     return ok == true
 end
 
+-- STRICT UClass / UWorld GUARD FOR SpawnActor (eliminates UE4SS!0x4bddae faultAddr=0x100000031 100%!)
+local function isStrictWorld(w)
+    if not isWorldLive(w) then return false end
+    local ok, fn = pcall(function() return w:GetFullName() end)
+    return ok and type(fn) == "string" and fn:sub(1, 6) == "World "
+end
+
+local function resolveSafeActorClass(bpPath)
+    if type(bpPath) ~= "string" or bpPath == "" then return nil end
+    local obj = StaticFindObject(bpPath)
+    if not isValidObj(obj) then
+        -- Load the Blueprint package first (strip _C if present), then ONLY resolve the real BlueprintGeneratedClass!
+        local pkgPath = bpPath:gsub("_C$", "")
+        pcall(LoadAsset, pkgPath)
+        obj = StaticFindObject(bpPath)
+        if not isValidObj(obj) then
+            pcall(LoadAsset, bpPath)
+            obj = StaticFindObject(bpPath)
+        end
+    end
+    if not isValidObj(obj) then return nil end
+    local okF, full = pcall(function() return obj:GetFullName() end)
+    if okF and type(full) == "string" then
+        if full:sub(1, 24) == "BlueprintGeneratedClass " or full:sub(1, 6) == "Class " then
+            return obj
+        end
+    end
+    -- If LoadAsset returned a UBlueprint instead of UClass, safely extract GeneratedClass and re-verify!
+    local gen = nil
+    pcall(function() gen = obj.GeneratedClass end)
+    if isValidObj(gen) then
+        local okG, gf = pcall(function() return gen:GetFullName() end)
+        if okG and type(gf) == "string" and (gf:sub(1, 24) == "BlueprintGeneratedClass " or gf:sub(1, 6) == "Class ") then
+            return gen
+        end
+    end
+    ipc.log("BLOCKED unsafe SpawnActor non-UClass object for " .. tostring(bpPath) .. " got=" .. tostring(full))
+    return nil
+end
+
 function M.hackSpawnBlueprintInFront(bpKey)
     local w = M.getWorld(true)
     local p = M.localPlayer()
-    if not isWorldLive(w) or not p then return false, "ادخل المرحلة أولاً!" end
+    if not isStrictWorld(w) or not p then return false, "ادخل المرحلة أولاً!" end
     local entry = nil
     for _, it in ipairs(M.HACK_SPAWN_ITEMS) do
         if it.key == bpKey then entry = it; break end
     end
     if not entry then return false, "غرض غير معروف" end
-    local cls = M.loadAsset(entry.bp)
-    if not isValidObj(cls) then return false, "تعذّر تحميل " .. entry.labelAr end
+    local cls = resolveSafeActorClass(entry.bp)
+    if not isValidObj(cls) then return false, "هذا الغرض غير متاح في هذه المرحلة (" .. entry.labelAr .. ")" end
     local okL, loc = pcall(function() return p:K2_GetActorLocation() end)
     local okR, rot = pcall(function() return p:K2_GetActorRotation() end)
     if not okL or not loc then return false, "تعذّر تحديد موقعك" end
@@ -3147,13 +3187,13 @@ end
 
 function M.hackSpawnBlueprintAt(bpKey, x, y, z)
     local w = M.getWorld(true)
-    if not isWorldLive(w) then return false end
+    if not isStrictWorld(w) then return false end
     local entry = nil
     for _, it in ipairs(M.HACK_SPAWN_ITEMS) do
         if it.key == bpKey then entry = it; break end
     end
     if not entry then return false end
-    local cls = M.loadAsset(entry.bp)
+    local cls = resolveSafeActorClass(entry.bp)
     if not isValidObj(cls) then return false end
     local okS, actor = pcall(function()
         return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
@@ -3174,9 +3214,10 @@ function M.hackLaunchFireworks(cx, cy, cz)
     M.playSound2DSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", 1.5, 1.25)
     M.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.3, 1.15)
     local spawned = 0
+    local useKey = resolveSafeActorClass("/Game/FinalBattle/BP_BigFirework.BP_BigFirework_C") and "FIREWORK" or "TOMATO"
     for i = 1, 3 do
         local ang = (i - 1) * 2.094
-        if M.hackSpawnBlueprintAt("FIREWORK", (cx or 0) + math.cos(ang) * 180.0, (cy or 0) + math.sin(ang) * 180.0, (cz or 0) + 40.0) then
+        if M.hackSpawnBlueprintAt(useKey, (cx or 0) + math.cos(ang) * 180.0, (cy or 0) + math.sin(ang) * 180.0, (cz or 0) + 55.0) then
             spawned = spawned + 1
         end
     end

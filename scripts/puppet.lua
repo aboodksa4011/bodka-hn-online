@@ -462,16 +462,35 @@ function M.teleportToFriend(peer)
     return M.teleportLocalTo(tx, ty, tz, peer.yaw)
 end
 
--- Adjust local player movement speed (e.g. slight boost for Player-Neighbor in PvP!)
-function M.setLocalWalkSpeed(maxWalkSpeed)
+-- Adjust local player movement physics (walk speed, jump height, lunar gravity!)
+local baseJumpZ = nil
+local baseGrav  = nil
+function M.setLocalPhysics(maxWalkSpeed, jumpMult)
     local p = M.localPlayer()
     if not p then return end
     pcall(function()
         local cm = p.CharacterMovement
         if isValidObj(cm) then
-            cm.MaxWalkSpeed = maxWalkSpeed
+            if not baseJumpZ then
+                baseJumpZ = tonumber(cm.JumpZVelocity) or 460.0
+                if baseJumpZ < 200.0 then baseJumpZ = 460.0 end
+            end
+            if not baseGrav then
+                baseGrav = tonumber(cm.GravityScale) or 1.0
+                if baseGrav < 0.2 then baseGrav = 1.0 end
+            end
+            if maxWalkSpeed and maxWalkSpeed > 50 then
+                cm.MaxWalkSpeed = maxWalkSpeed
+            end
+            local jm = tonumber(jumpMult) or 1.0
+            cm.JumpZVelocity = baseJumpZ * jm
+            cm.GravityScale  = (jm > 1.8) and (baseGrav * 0.55) or ((jm > 1.2) and (baseGrav * 0.80) or baseGrav)
         end
     end)
+end
+
+function M.setLocalWalkSpeed(maxWalkSpeed)
+    M.setLocalPhysics(maxWalkSpeed, 1.0)
 end
 
 -- Real Start-of-Map & Inside-Neighbor-House Spawn Locations for ANY Act!
@@ -950,6 +969,8 @@ function M.resetWorldSync()
     trackedThrown  = {}
     customArtWorld = 0
     artPatchedSmcs = {}
+    baseJumpZ      = nil
+    baseGrav       = nil
     M.invalidateCache()
 end
 
@@ -1141,6 +1162,8 @@ function M.distractAiNeighborTo(x, y, z)
     end)
 end
 
+local indexWorldObjectsOnce
+
 -- Late-Join World Snapshot: Authority sends all changed doors, broken windows, flipped switches & opened locks!
 function M.broadcastWorldSnapshot()
     indexWorldObjectsOnce()
@@ -1170,7 +1193,7 @@ function M.broadcastWorldSnapshot()
     end
 end
 
-local function indexWorldObjectsOnce()
+indexWorldObjectsOnce = function()
     if worldIndexed then return end
     worldIndexed = true
 
@@ -1539,21 +1562,30 @@ end
 local lastAiRetarget = 0
 local lastAiCatchAt  = 0
 
-function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
+function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap, opts)
+    opts = opts or {}
+    local aiMode       = opts.aiMode or "SMART"      -- "SMART", "NORMAL", "OFF"
+    local syncLevel    = opts.syncLevel or "FULL"    -- "FULL", "LITE"
+    local catchRadCm   = tonumber(opts.catchRadiusCm) or 165.0
+    local sosedSendInt = (syncLevel == "LITE") and 0.09 or 0.05
+    local heldPollInt  = (syncLevel == "LITE") and 0.25 or 0.14
+    local doorPollInt  = (syncLevel == "LITE") and 0.65 or 0.25
+    local worldPollInt = (syncLevel == "LITE") and 1.00 or 0.40
+
     local now = os.clock()
     indexWorldObjectsOnce()
 
-    -- 1. NEIGHBOR AI SYNC (Co-op 20Hz + Smart 2-Player AI!) OR AI HIDE (PvP / Hide&Seek!)
-    if isPvpMode then
+    -- 1. NEIGHBOR AI SYNC (Co-op 20Hz + Smart 2-Player AI!) OR AI HIDE (PvP / Hide&Seek / Free-Roam AI OFF!)
+    if isPvpMode or aiMode == "OFF" then
         M.enforcePvpAiNeighborHidden(true)
     else
         M.enforcePvpAiNeighborHidden(false)
         local s = getCachedSosed()
         if isValidObj(s) then
             if isWorldAuthority then
-                -- Smart 2-Player Co-op Neighbor Awareness:
+                -- Smart 2-Player Co-op Neighbor Awareness (enabled when aiMode == "SMART"):
                 -- Let AI Neighbor detect, chase & catch REMOTE friends inside/near the house too!
-                if peersInSameMap and #peersInSameMap > 0 and (now - lastAiRetarget >= 0.30) then
+                if aiMode == "SMART" and peersInSameMap and #peersInSameMap > 0 and (now - lastAiRetarget >= 0.30) then
                     lastAiRetarget = now
                     pcall(function()
                         local sloc = s:K2_GetActorLocation()
@@ -1583,7 +1615,7 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
                                 end
                                 -- If Authority's AI Neighbor physically reaches the remote friend -> REAL CATCH!
                                 local dz2 = math.abs(((bestPeer.z or 0) + 85.0) - sloc.Z)
-                                if bestDist <= 165.0 and dz2 <= 135.0 and (now - lastAiCatchAt) >= 6.0 then
+                                if bestDist <= catchRadCm and dz2 <= 135.0 and (now - lastAiCatchAt) >= 6.0 then
                                     lastAiCatchAt = now
                                     ipc.sendEvent("AICATCH:" .. cleanKey(bestPeer.oid or bestPeer.id) .. ":" .. cleanKey(bestPeer.name))
                                 end
@@ -1592,8 +1624,8 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
                     end)
                 end
 
-                -- Authority broadcasts live AI Neighbor at 20 Hz (50ms!) with velocity for ZERO-lag guest sync!
-                if now - lastSosedSend >= 0.05 then
+                -- Authority broadcasts live AI Neighbor at 20 Hz (or 11 Hz in LITE) with velocity for ZERO-lag guest sync!
+                if now - lastSosedSend >= sosedSendInt then
                     lastSosedSend = now
                     pcall(function()
                         local loc = s:K2_GetActorLocation()
@@ -1652,8 +1684,8 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
         end
     end
 
-    -- 2. HELD ITEM + PICKUP HIDE + THROWN/DROPPED OBJECT SYNC (every 0.14s — O(1)!)
-    if now - lastHeldPoll >= 0.14 then
+    -- 2. HELD ITEM + PICKUP HIDE + THROWN/DROPPED OBJECT SYNC (O(1)!)
+    if now - lastHeldPoll >= heldPollInt then
         lastHeldPoll = now
         local mp, lbl, itemObj, itemFn = M.getLocalHeldInfo()
         local curKey = mp .. "|" .. itemFn
@@ -1700,8 +1732,8 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
         trackedThrown = kept
     end
 
-    -- 3. DOORS SYNC (14 doors — native DoorState every 0.25s!)
-    if now - lastDoorPoll >= 0.25 then
+    -- 3. DOORS SYNC (14 doors — native DoorState)
+    if now - lastDoorPoll >= doorPollInt then
         lastDoorPoll = now
         for k, ent in pairs(doorCache) do
             if isValidObj(ent.obj) and now > ent.quietUntil then
@@ -1718,8 +1750,8 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
         end
     end
 
-    -- 4. WINDOWS + TUMBLERS + LOCKS + CUTSCENES SYNC (every 0.40s!)
-    if now - lastWorldPoll >= 0.40 then
+    -- 4. WINDOWS + TUMBLERS + LOCKS + CUTSCENES SYNC
+    if now - lastWorldPoll >= worldPollInt then
         lastWorldPoll = now
 
         for k, ent in pairs(windowCache) do

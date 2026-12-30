@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "3.0.1",
-    "notes":  "BODKA Hyper-Engine v3.0.1: Unfreeze AI Neighbor before teleporting back on PvP-\u003eCo-op switch"
+    "version":  "3.1.0",
+    "notes":  "v3.1.0 Clean Tabbed Menus + 3-Section Advanced Custom Room Creator (16 Live-Synced Settings) + Turbo Mode + Free-Roam AI OFF"
 }

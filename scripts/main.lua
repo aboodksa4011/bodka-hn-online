@@ -34,10 +34,33 @@ local rkKeyCount    = 0
 local wpKeyCount    = 0
 
 -- ============================================================================
--- GAME MODE, MATCH TIMER, ABILITIES & TACTICAL COMMS STATE
+-- GAME MODE, ADVANCED ROOM CONFIG (16 LIVE-SYNCED SETTINGS), ABILITIES & COMMS
 -- ============================================================================
+local function defaultRoomCfg()
+    return {
+        mode         = "COOP",  -- COOP | PVP | HIDE | TURBO
+        stageIdx     = 1,       -- 1..5
+        neighborPick = "AUTO",  -- "AUTO" or shortOid
+        roundMin     = 3,       -- 2, 3, 5, 8, 0 (unlimited)
+        hideSec      = 25,      -- 15, 25, 40, 60
+        autoSwap     = true,    -- auto-rotate Neighbor on next round
+        playerSpd    = 395,     -- 300, 395, 480, 600
+        neighborSpd  = 485,     -- 400, 485, 560, 660
+        jumpMult     = 1.0,     -- 1.0, 1.5, 2.2
+        catchDist    = 165,     -- 115, 165, 230 (cm)
+        abilities    = true,    -- V & X special abilities
+        trade        = true,    -- G item gifting
+        aiMode       = "SMART", -- SMART | NORMAL | OFF
+        radar        = "SMART", -- SMART | ON | OFF
+        graceSec     = 5,       -- 0, 3, 5, 10
+        syncLevel    = "FULL",  -- FULL | LITE
+        tpPolicy     = "COOP",  -- COOP | ALWAYS | OFF
+    }
+end
+
 local gameState = {
-    mode             = "COOP", -- "COOP", "PVP", "HIDE"
+    mode             = "COOP", -- mirrored with cfg.mode
+    cfg              = defaultRoomCfg(),
     neighborOid      = ipc.shortOid(prof.oid),
     neighborName     = prof.name ~= "" and prof.name or "Player",
     roundNum         = 1,
@@ -58,11 +81,11 @@ local gameState = {
 }
 
 local QUICK_COMMS = {
-    "📢 تعال هنا بسرعة!",
-    "🔑 لقيت مفتاح / غرض مهم!",
-    "🚨 الجار عندي! ادخل البيت الحين!",
-    "🚪 افتح لي الباب!",
-    "😂 هههههههه مسكني!",
+    "تعال هنا بسرعة!",
+    "لقيت مفتاح / غرض مهم!",
+    "الجار عندي! ادخل البيت الحين!",
+    "افتح لي الباب!",
+    "هههههههه مسكني الجار!",
 }
 local quickCommIdx = 0
 
@@ -72,11 +95,14 @@ local caughtReleaseAt      = 0
 local hideFrozenApplied    = false
 local lastCatchProcessedAt = 0
 local lastChaseSoundAt     = 0
-local lastWalkSpeedSet     = 0
+local lastPhysSig          = ""
 local roundWinAnnounced    = false
+local pendingCfgBroadcast  = false
+local autoNextRoundAt      = 0
 
 local function isPvpLike()
-    return gameState.mode == "PVP" or gameState.mode == "HIDE"
+    local m = gameState.mode
+    return m == "PVP" or m == "HIDE" or m == "TURBO"
 end
 
 local function isMeNeighbor()
@@ -85,19 +111,63 @@ local function isMeNeighbor()
     return ipc.oidMatch(prof.oid, gameState.neighborOid)
 end
 
-local function broadcastModeState()
-    ipc.sendEvent(string.format("MODE:%s:%s:%s:%d:%d:%d",
-        gameState.mode,
+local function effectivePhysics(now)
+    local cfg = gameState.cfg
+    local isTurbo = (gameState.mode == "TURBO")
+    local spd
+    if isPvpLike() and gameState.isPvpNeighbor then
+        spd = isTurbo and math.max(cfg.neighborSpd or 485, 600) or (cfg.neighborSpd or 485)
+        if now and now < (gameState.rageActiveUntil or 0) then
+            spd = spd + 140
+        end
+    else
+        spd = isTurbo and math.max(cfg.playerSpd or 395, 520) or (cfg.playerSpd or 395)
+    end
+    local jm = isTurbo and math.max(cfg.jumpMult or 1.0, 1.45) or (cfg.jumpMult or 1.0)
+    return spd, jm
+end
+
+local function broadcastRoomConfig()
+    local c = gameState.cfg
+    gameState.mode = c.mode or "COOP"
+    gameState.pvpRadar = (c.radar == "ON")
+    gameState.isPvpNeighbor = isMeNeighbor()
+    local cleanNgName = tostring(gameState.neighborName or ""):gsub("[:|;,%^]", " ")
+    local cleanPick   = tostring(c.neighborPick or "AUTO"):gsub("[:|;,%^]", "")
+    ipc.sendEvent(table.concat({
+        "CFG",
+        tostring(c.mode or "COOP"),
+        tostring(c.stageIdx or 1),
+        tostring(c.roundMin or 3),
+        tostring(c.hideSec or 25),
+        c.autoSwap and "1" or "0",
+        tostring(c.playerSpd or 395),
+        tostring(c.neighborSpd or 485),
+        tostring(math.floor((c.jumpMult or 1.0) * 10 + 0.5)),
+        tostring(c.catchDist or 165),
+        c.abilities and "1" or "0",
+        c.trade and "1" or "0",
+        tostring(c.aiMode or "SMART"),
+        tostring(c.radar or "SMART"),
+        tostring(c.graceSec or 5),
+        tostring(c.syncLevel or "FULL"),
+        tostring(c.tpPolicy or "COOP"),
+        cleanPick,
         ipc.shortOid(gameState.neighborOid),
-        tostring(gameState.neighborName or ""):gsub("[:|;,%^]", " "),
-        gameState.roundNum or 1,
-        gameState.catchScore or 0,
-        gameState.pvpRadar and 1 or 0
-    ))
+        cleanNgName,
+        tostring(gameState.roundNum or 1),
+        tostring(gameState.catchScore or 0),
+    }, ":"))
+end
+
+local function broadcastModeState()
+    broadcastRoomConfig()
 end
 
 local function applyPvpRoundSpawn(now)
+    local cfg = gameState.cfg
     pvpNeedSpawnSetup = false
+    autoNextRoundAt = 0
     gameState.isPvpNeighbor = isMeNeighbor()
     caughtReleaseAt = 0
     roundWinAnnounced = false
@@ -108,36 +178,50 @@ local function applyPvpRoundSpawn(now)
     -- Park AI Neighbor safely above KillZ so real human Neighbor replaces him 100%!
     puppet.enforcePvpAiNeighborHidden(true)
 
-    local isHide = (gameState.mode == "HIDE")
-    gameState.hideEndsAt  = isHide and (now + 25.0) or 0
-    gameState.roundEndsAt = now + (isHide and 205.0 or 180.0) -- 3 minutes match timer (+25s hide phase in Hide&Seek)
-    pvpGraceUntil = isHide and (now + 27.0) or (now + 5.0)
+    local isHide  = (gameState.mode == "HIDE")
+    local isTurbo = (gameState.mode == "TURBO")
+    local hideSec = tonumber(cfg.hideSec) or 25
+    local grace   = tonumber(cfg.graceSec) or 5
+    local rMin    = tonumber(cfg.roundMin) or 3
+
+    gameState.hideEndsAt  = isHide and (now + hideSec) or 0
+    gameState.roundEndsAt = (rMin > 0) and (now + rMin * 60.0 + (isHide and hideSec or 0)) or 0
+    pvpGraceUntil = isHide and (now + hideSec + grace) or (now + grace)
+
+    local spd, jm = effectivePhysics(now)
+    puppet.setLocalPhysics(spd, jm)
+    lastPhysSig = string.format("%.0f:%.2f", spd, jm)
+
+    local timeTxt = (rMin > 0) and (tostring(rMin) .. " دقائق") or "وقت مفتوح"
+    local abHintN = cfg.abilities and " (V حس · X غضب)" or ""
+    local abHintS = cfg.abilities and " (V تشتيت · G غرض)" or " (G غرض)"
 
     if gameState.isPvpNeighbor then
         local nh = puppet.getNeighborHouseLocation()
         puppet.teleportLocalTo(nh.x, nh.y, nh.z, nh.yaw)
-        puppet.setLocalWalkSpeed(485.0)
-        lastWalkSpeedSet = 485.0
         if isHide then
             puppet.setLocalFrozen(true)
             hideFrozenApplied = true
-            ui.banner("👻 الغميضة المرعبة — أنت الجار!\nانتظر 25 ثانية لين يتخبون ثم اصطادهم!", true, 4.8)
+            ui.banner("الغميضة المرعبة — أنت الجار!\nانتظر " .. tostring(hideSec) .. " ثانية لين يتخبون ثم اصطادهم!", true, 4.8)
+        elseif isTurbo then
+            puppet.setLocalFrozen(false)
+            ui.banner("مطاردة توربو — أنت الجار الخارق!\nسرعة وجاذبية مضاعفة — اصطدهم خلال " .. timeTxt .. "!" .. abHintN, true, 4.5)
         else
             puppet.setLocalFrozen(false)
-            ui.banner("🔴 أنت الجار (Mr. Peterson)!\nامسك المتسللين خلال 3 دقائق! (V حس · X غضب)", true, 4.5)
+            ui.banner("أنت الجار (Mr. Peterson)!\nامسك المتسللين خلال " .. timeTxt .. "!" .. abHintN, true, 4.5)
         end
         puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.0, 1.0)
         ipc.log("Match Round #" .. tostring(gameState.roundNum) .. " (" .. gameState.mode .. "): Spawned as THE NEIGHBOR!")
     else
         local ps = puppet.getPlayerStartLocation()
         puppet.teleportLocalTo(ps.x, ps.y, ps.z, ps.yaw)
-        puppet.setLocalWalkSpeed(395.0)
-        lastWalkSpeedSet = 395.0
         puppet.setLocalFrozen(false)
         if isHide then
-            ui.banner("👻 الغميضة المرعبة — تخبّى بسرعة!\nمعك 25 ثانية قبل يطلع الجار " .. tostring(gameState.neighborName) .. "!", false, 4.8)
+            ui.banner("الغميضة المرعبة — تخبّى بسرعة!\nمعك " .. tostring(hideSec) .. " ثانية قبل يطلع الجار " .. tostring(gameState.neighborName) .. "!", false, 4.8)
+        elseif isTurbo then
+            ui.banner("مطاردة توربو — اهرب بسرعة فائقة!\nالجار: " .. tostring(gameState.neighborName) .. " · " .. timeTxt .. abHintS, false, 4.5)
         else
-            ui.banner("🟢 أنت المتسلل — اصمد 3 دقائق!\nالجار الحقيقي: " .. tostring(gameState.neighborName) .. " (V تشتيت · G غرض)", false, 4.5)
+            ui.banner("أنت المتسلل — اصمد " .. timeTxt .. "!\nالجار الحقيقي: " .. tostring(gameState.neighborName) .. abHintS, false, 4.5)
         end
         puppet.playSound2DSafe("/Game/Sounds/cutscenes/Act1/sosed_chase_Cue.sosed_chase_Cue", 0.75, 1.0)
         ipc.log("Match Round #" .. tostring(gameState.roundNum) .. " (" .. gameState.mode .. "): Spawned as SURVIVOR!")
@@ -198,10 +282,12 @@ local function bindMenuKey(label, keyVal, tok)
     end)
     if ok then regKeys[#regKeys + 1] = label end
 end
-bindMenuKey("UP",  Key and Key.UP_ARROW,   "UP")
-bindMenuKey("DN",  Key and Key.DOWN_ARROW, "DOWN")
-bindMenuKey("ENT", Key and Key.RETURN,     "ENTER")
-bindMenuKey("ESC", Key and Key.ESCAPE,     "BACK")
+bindMenuKey("UP",  Key and Key.UP_ARROW,    "UP")
+bindMenuKey("DN",  Key and Key.DOWN_ARROW,  "DOWN")
+bindMenuKey("LT",  Key and Key.LEFT_ARROW,  "LEFT")
+bindMenuKey("RT",  Key and Key.RIGHT_ARROW, "RIGHT")
+bindMenuKey("ENT", Key and Key.RETURN,      "ENTER")
+bindMenuKey("ESC", Key and Key.ESCAPE,      "BACK")
 ipc.log("Registered hotkeys: " .. table.concat(regKeys, ", "))
 
 -- Local-only startup health check (ZERO network blocking!)
@@ -400,26 +486,67 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                         ipc.log("Received gifted item '" .. lbl .. "' (" .. actorFn .. ") from " .. sender)
                     end
 
+                elseif payload:sub(1, 4) == "CFG:" then
+                    local p = splitChar(payload:sub(5), ":")
+                    if #p >= 16 then
+                        local c = gameState.cfg
+                        local m = p[1]
+                        if m == "COOP" or m == "PVP" or m == "HIDE" or m == "TURBO" then
+                            c.mode = m
+                            gameState.mode = m
+                        end
+                        local si = tonumber(p[2])
+                        if si and si >= 1 and si <= #puppet.STAGES then c.stageIdx = si end
+                        c.roundMin     = tonumber(p[3]) or c.roundMin
+                        c.hideSec      = tonumber(p[4]) or c.hideSec
+                        c.autoSwap     = (p[5] == "1")
+                        c.playerSpd    = tonumber(p[6]) or c.playerSpd
+                        c.neighborSpd  = tonumber(p[7]) or c.neighborSpd
+                        c.jumpMult     = (tonumber(p[8]) or 10) / 10.0
+                        c.catchDist    = tonumber(p[9]) or c.catchDist
+                        c.abilities    = (p[10] == "1")
+                        c.trade        = (p[11] == "1")
+                        c.aiMode       = (p[12] == "OFF" or p[12] == "NORMAL") and p[12] or "SMART"
+                        c.radar        = (p[13] == "ON" or p[13] == "OFF") and p[13] or "SMART"
+                        c.graceSec     = tonumber(p[14]) or c.graceSec
+                        c.syncLevel    = (p[15] == "LITE") and "LITE" or "FULL"
+                        c.tpPolicy     = (p[16] == "ALWAYS" or p[16] == "OFF") and p[16] or "COOP"
+                        if p[17] and p[17] ~= "" then c.neighborPick = p[17] end
+                        if p[18] then gameState.neighborOid = ipc.shortOid(p[18]) end
+                        if p[19] then gameState.neighborName = p[19] end
+                        if p[20] then gameState.roundNum = tonumber(p[20]) or gameState.roundNum end
+                        if p[21] then gameState.catchScore = tonumber(p[21]) or gameState.catchScore end
+                        gameState.pvpRadar = (c.radar == "ON")
+                        gameState.isPvpNeighbor = isMeNeighbor()
+                        if gameState.mode == "COOP" then
+                            gameState.roundEndsAt = 0
+                            gameState.hideEndsAt = 0
+                            puppet.setLocalFrozen(false)
+                        end
+                        lastPhysSig = ""
+                        ui.toast("تمت مزامنة إعدادات الغرفة من " .. sender .. " (" .. tostring(c.mode) .. ") ✓", 3.5)
+                    end
+
                 elseif payload:sub(1, 5) == "MODE:" then
                     local m, ngO, ngN, rNum, sc, rad = payload:match("^MODE:([^:]+):([^:]*):([^:]*):(%d+):(%d+):(%d+)")
                     if m then
-                        gameState.mode         = (m == "PVP" or m == "HIDE") and m or "COOP"
+                        gameState.mode         = (m == "PVP" or m == "HIDE" or m == "TURBO") and m or "COOP"
+                        gameState.cfg.mode     = gameState.mode
                         gameState.neighborOid  = ipc.shortOid(ngO or "")
                         gameState.neighborName = ngN or ""
                         gameState.roundNum     = tonumber(rNum) or 1
                         gameState.catchScore   = tonumber(sc) or 0
                         gameState.pvpRadar     = (tonumber(rad) == 1)
+                        gameState.cfg.radar    = gameState.pvpRadar and "ON" or "SMART"
                         gameState.isPvpNeighbor = isMeNeighbor()
-                        local msg = (gameState.mode == "HIDE") and ("👻 تم التحويل لطور الغميضة المرعبة! الجار: " .. gameState.neighborName)
-                            or ((gameState.mode == "PVP") and ("🔥 تم التحويل لطور لاعب ضد الجار! الجار: " .. gameState.neighborName)
-                            or "🤝 تم التحويل لطور تعاون القصة (CO-OP)")
-                        ui.toast(msg, 4.5)
+                        ui.toast("تم تغيير الطور إلى: " .. gameState.mode, 4.0)
                     end
 
                 elseif payload:sub(1, 10) == "PVP_ROUND:" then
                     local m, ngO, ngN, rNum, sc = payload:match("^PVP_ROUND:([^:]+):([^:]*):([^:]*):(%d+):(%d+)")
                     if m then
-                        gameState.mode          = (m == "HIDE") and "HIDE" or "PVP"
+                        gameState.mode          = (m == "HIDE" or m == "TURBO") and m or "PVP"
+                        gameState.cfg.mode      = gameState.mode
                         gameState.neighborOid   = ipc.shortOid(ngO or "")
                         gameState.neighborName  = ngN or ""
                         gameState.roundNum      = tonumber(rNum) or 1
@@ -545,7 +672,8 @@ local function tickGameThread()
         artPass2At = now + 6.0
         caughtReleaseAt = 0
         hideFrozenApplied = false
-        lastWalkSpeedSet = 0
+        lastPhysSig = ""
+        autoNextRoundAt = 0
         ui.onWorldChanged()
         clearAllPuppets()
         if curWorld ~= "" and curWorld ~= "Menu" and curWorld ~= "Start" and isPvpLike() then
@@ -615,6 +743,15 @@ local function tickGameThread()
     end
     gameState.isAuthority = computeWorldAuthority(net, peersInSameMap)
 
+    local cfg = gameState.cfg
+
+    -- Auto-broadcast custom room configuration the instant our hosted private room connects!
+    if pendingCfgBroadcast and inRoom and net.status == "IN" then
+        pendingCfgBroadcast = false
+        broadcastRoomConfig()
+        ipc.log("Broadcasted initial Custom Room Config to private room " .. tostring(net.inviteCode))
+    end
+
     if inRoom and hasPlayer and (not ui.isOpen()) then
         puppet.keepRunning()
     end
@@ -623,61 +760,16 @@ local function tickGameThread()
     if caughtReleaseAt > 0 and now >= caughtReleaseAt then
         caughtReleaseAt = 0
         puppet.releaseLocalCaught(true)
-        ui.toast("🔄 رجعت لبداية الماب — معك 5 ثواني حماية!", 3.5)
+        local gSec = tonumber(cfg.graceSec) or 5
+        ui.toast("رجعت لبداية الماب — معك " .. tostring(gSec) .. " ثواني حماية!", 3.5)
     end
 
-    -- Handle Hide & Seek 25-second seeker unfreeze!
+    -- Handle Hide & Seek seeker unfreeze!
     if hideFrozenApplied and gameState.mode == "HIDE" and gameState.hideEndsAt > 0 and now >= gameState.hideEndsAt then
         hideFrozenApplied = false
         puppet.setLocalFrozen(false)
         puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 1.0, 1.0)
-        ui.banner("🔥 انتهى وقت التخبي — انطلق وصيدهم الآن!!", true, 3.5)
-    end
-
-    -- Handle PvP / Hide & Seek 3-minute round survival victory!
-    if inRoom and isPlayableAct and isPvpLike() and (not roundWinAnnounced) and gameState.roundEndsAt > 0 and now >= gameState.roundEndsAt then
-        roundWinAnnounced = true
-        if not gameState.isPvpNeighbor then
-            ipc.addXp(prof, 50, "survived")
-            ui.banner("🏆 انتهى الوقت — نجوت وفزت بالجولة! (+50 XP)", false, 4.5)
-        else
-            ui.banner("⏱ انتهى وقت الجولة! إجمالي صيداتك: " .. tostring(gameState.catchScore), true, 4.5)
-        end
-    end
-
-    -- Execute PvP / Hide&Seek round spawn setup once Act has settled!
-    if inRoom and isPlayableAct and hasPlayer and isPvpLike() and pvpNeedSpawnSetup then
-        applyPvpRoundSpawn(now)
-    end
-
-    -- Dynamic Neighbor walk speed (normal 485, Rage Sprint 625!)
-    if inRoom and isPlayableAct and hasPlayer then
-        local wantSpd = 0.0
-        if isPvpLike() and gameState.isPvpNeighbor then
-            wantSpd = (now < gameState.rageActiveUntil) and 625.0 or 485.0
-        end
-        if wantSpd > 0 and lastWalkSpeedSet ~= wantSpd then
-            puppet.setLocalWalkSpeed(wantSpd)
-            lastWalkSpeedSet = wantSpd
-        elseif wantSpd == 0 and lastWalkSpeedSet > 0 then
-            puppet.setLocalWalkSpeed(395.0)
-            lastWalkSpeedSet = 0
-        end
-    end
-
-    -- Process incoming sync events
-    if #net.events > 0 and (not isDiagRoom) then
-        handleSyncEvents(net.events, gameState.isAuthority, curWorld, isPlayableAct)
-    end
-
-    -- Co-op AI Neighbor proximity radar
-    gameState.distToAiNeighbor = 9999
-    if inRoom and isPlayableAct and hasPlayer and gameState.mode == "COOP" then
-        local sloc = puppet.getSosedLocation()
-        if sloc and sloc.z > -5000 then
-            local d = math.sqrt((sloc.x - myPose.x)^2 + (sloc.y - myPose.y)^2 + (sloc.z - myPose.z)^2) / 100.0
-            gameState.distToAiNeighbor = d
-        end
+        ui.banner("انتهى وقت التخبي — انطلق وصيدهم الآن!!", true, 3.5)
     end
 
     local function buildRoster()
@@ -690,58 +782,223 @@ local function tickGameThread()
         return list
     end
 
+    local function selectRoundNeighbor(roster, rotateNext)
+        if not roster or #roster == 0 then return end
+        local pick = cfg.neighborPick or "AUTO"
+        if pick ~= "AUTO" and pick ~= "" and (not rotateNext) then
+            for _, r in ipairs(roster) do
+                if ipc.oidMatch(r.oid, pick) then
+                    gameState.neighborOid = r.oid
+                    gameState.neighborName = r.name
+                    return
+                end
+            end
+        end
+        if #roster == 1 then
+            gameState.neighborOid = roster[1].oid
+            gameState.neighborName = roster[1].name
+            return
+        end
+        -- Pick next player in roster (or alternate player when AUTO / autoSwap!)
+        local curIdx = 0
+        for i, r in ipairs(roster) do
+            if ipc.oidMatch(r.oid, gameState.neighborOid) then curIdx = i; break end
+        end
+        local nxtIdx
+        if curIdx > 0 then
+            nxtIdx = (curIdx % #roster) + 1
+        else
+            nxtIdx = (math.floor(os.clock() * 100) % #roster) + 1
+        end
+        gameState.neighborOid = roster[nxtIdx].oid
+        gameState.neighborName = roster[nxtIdx].name
+    end
+
+    -- Handle PvP / Hide & Seek / Turbo round survival victory + optional Auto-Swap Neighbor!
+    if inRoom and isPlayableAct and isPvpLike() and (not roundWinAnnounced) and gameState.roundEndsAt > 0 and now >= gameState.roundEndsAt then
+        roundWinAnnounced = true
+        if not gameState.isPvpNeighbor then
+            ipc.addXp(prof, 50, "survived")
+            ui.banner("انتهى الوقت — نجوت وفزت بالجولة! (+50 XP)", false, 4.2)
+        else
+            ui.banner("انتهى وقت الجولة! إجمالي صيداتك: " .. tostring(gameState.catchScore), true, 4.2)
+        end
+        if cfg.autoSwap and gameState.isAuthority then
+            autoNextRoundAt = now + 4.8
+            ui.toast("تبديل الجار تلقائياً وبدء الجولة الجديدة بعد 5 ثواني...", 4.2)
+        end
+    end
+
+    if autoNextRoundAt > 0 and now >= autoNextRoundAt then
+        autoNextRoundAt = 0
+        if inRoom and isPlayableAct and isPvpLike() and gameState.isAuthority then
+            local roster = buildRoster()
+            selectRoundNeighbor(roster, true)
+            gameState.roundNum = (gameState.roundNum or 1) + 1
+            broadcastRoomConfig()
+            ipc.sendEvent(string.format("PVP_ROUND:%s:%s:%s:%d:%d",
+                gameState.mode,
+                ipc.shortOid(gameState.neighborOid),
+                tostring(gameState.neighborName or ""):gsub("[:|;,%^]", " "),
+                gameState.roundNum,
+                gameState.catchScore or 0
+            ))
+            applyPvpRoundSpawn(now)
+        end
+    end
+
+    -- Execute PvP / Hide&Seek / Turbo round spawn setup once Act has settled!
+    if inRoom and isPlayableAct and hasPlayer and isPvpLike() and pvpNeedSpawnSetup then
+        applyPvpRoundSpawn(now)
+    end
+
+    -- Live Room Physics Enforcement (Walk Speed + Jump Height + Lunar Gravity + Rage Sprint!)
+    if isPlayableAct and hasPlayer then
+        if inRoom then
+            local wantSpd, wantJump = effectivePhysics(now)
+            local sigP = string.format("%.0f:%.2f", wantSpd, wantJump)
+            if sigP ~= lastPhysSig then
+                puppet.setLocalPhysics(wantSpd, wantJump)
+                lastPhysSig = sigP
+            end
+        elseif lastPhysSig ~= "" then
+            puppet.setLocalPhysics(395.0, 1.0)
+            lastPhysSig = ""
+        end
+    end
+
+    -- Process incoming sync events
+    if #net.events > 0 and (not isDiagRoom) then
+        handleSyncEvents(net.events, gameState.isAuthority, curWorld, isPlayableAct)
+    end
+
+    -- Co-op AI Neighbor proximity radar (skipped when AI Neighbor is OFF!)
+    gameState.distToAiNeighbor = 9999
+    if inRoom and isPlayableAct and hasPlayer and gameState.mode == "COOP" and cfg.aiMode ~= "OFF" then
+        local sloc = puppet.getSosedLocation()
+        if sloc and sloc.z > -5000 then
+            local d = math.sqrt((sloc.x - myPose.x)^2 + (sloc.y - myPose.y)^2 + (sloc.z - myPose.z)^2) / 100.0
+            gameState.distToAiNeighbor = d
+        end
+    end
+
+    local function cycleList(list, curVal, dir)
+        local idx = 1
+        for i, v in ipairs(list) do
+            if v == curVal then idx = i; break end
+        end
+        local n = #list
+        local nxt = ((idx - 1 + (dir or 1)) % n) + 1
+        return list[nxt]
+    end
+
     -- Callbacks for UI actions & hotkeys
     local callbacks = {
         onPlayHorn = function()
             puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 0.85, 1.0)
         end,
-        onToggleMode = function()
-            if gameState.mode == "COOP" then
-                gameState.mode = "PVP"
-                local roster = buildRoster()
-                if gameState.neighborOid == "" then
+        onCfgOption = function(keyName, dir, liveSync)
+            local d = tonumber(dir) or 1
+            local c = gameState.cfg
+            if keyName == "mode" then
+                c.mode = cycleList({ "COOP", "PVP", "HIDE", "TURBO" }, c.mode, d)
+                gameState.mode = c.mode
+                if c.mode == "COOP" then
+                    gameState.roundEndsAt = 0
+                    gameState.hideEndsAt = 0
+                    autoNextRoundAt = 0
+                    puppet.setLocalFrozen(false)
+                elseif (gameState.neighborOid or "") == "" then
+                    local roster = buildRoster()
                     gameState.neighborOid = roster[1].oid
                     gameState.neighborName = roster[1].name
                 end
-                ui.setNote("تم التبديل لطور لاعب ضد الجار (PvP 🔥)!", true)
-            elseif gameState.mode == "PVP" then
-                gameState.mode = "HIDE"
-                ui.setNote("تم التبديل لطور الغميضة المرعبة (25ث تخبي 👻)!", true)
-            else
+            elseif keyName == "stageIdx" then
+                local n = #puppet.STAGES
+                c.stageIdx = (((c.stageIdx or 1) - 1 + d) % n) + 1
+            elseif keyName == "neighbor" then
+                local roster = buildRoster()
+                local opts = { { oid = "AUTO", name = "عشوائي عند البدء" } }
+                for _, r in ipairs(roster) do opts[#opts + 1] = r end
+                local curIdx = 1
+                for i, o in ipairs(opts) do
+                    if o.oid == c.neighborPick or (c.neighborPick ~= "AUTO" and ipc.oidMatch(o.oid, c.neighborPick)) then
+                        curIdx = i; break
+                    end
+                end
+                local nxt = opts[((curIdx - 1 + d) % #opts) + 1]
+                c.neighborPick = nxt.oid
+                if nxt.oid ~= "AUTO" then
+                    gameState.neighborOid = nxt.oid
+                    gameState.neighborName = nxt.name
+                end
+            elseif keyName == "roundMin" then
+                c.roundMin = cycleList({ 2, 3, 5, 8, 0 }, c.roundMin, d)
+            elseif keyName == "hideSec" then
+                c.hideSec = cycleList({ 15, 25, 40, 60 }, c.hideSec, d)
+            elseif keyName == "autoSwap" then
+                c.autoSwap = not c.autoSwap
+            elseif keyName == "playerSpd" then
+                c.playerSpd = cycleList({ 395, 480, 600, 300 }, c.playerSpd, d)
+            elseif keyName == "neighborSpd" then
+                c.neighborSpd = cycleList({ 485, 560, 660, 400 }, c.neighborSpd, d)
+            elseif keyName == "jumpMult" then
+                c.jumpMult = cycleList({ 1.0, 1.5, 2.2 }, c.jumpMult, d)
+            elseif keyName == "catchDist" then
+                c.catchDist = cycleList({ 165, 230, 115 }, c.catchDist, d)
+            elseif keyName == "abilities" then
+                c.abilities = not c.abilities
+            elseif keyName == "trade" then
+                c.trade = not c.trade
+            elseif keyName == "aiMode" then
+                c.aiMode = cycleList({ "SMART", "NORMAL", "OFF" }, c.aiMode, d)
+            elseif keyName == "radar" then
+                c.radar = cycleList({ "SMART", "ON", "OFF" }, c.radar, d)
+                gameState.pvpRadar = (c.radar == "ON")
+            elseif keyName == "graceSec" then
+                c.graceSec = cycleList({ 5, 3, 10, 0 }, c.graceSec, d)
+            elseif keyName == "syncLevel" then
+                c.syncLevel = cycleList({ "FULL", "LITE" }, c.syncLevel, d)
+            elseif keyName == "tpPolicy" then
+                c.tpPolicy = cycleList({ "COOP", "ALWAYS", "OFF" }, c.tpPolicy, d)
+            elseif keyName == "reset" then
+                gameState.cfg = defaultRoomCfg()
                 gameState.mode = "COOP"
-                gameState.roundEndsAt = 0
-                gameState.hideEndsAt = 0
-                puppet.setLocalFrozen(false)
-                ui.setNote("تم التبديل لطور تعاون القصة (CO-OP 🤝)!", true)
+                gameState.pvpRadar = false
+                ui.setNote("تمت إعادة كل الإعدادات للافتراضي ✓", true)
             end
             gameState.isPvpNeighbor = isMeNeighbor()
-            broadcastModeState()
-        end,
-        onCycleNeighbor = function()
-            local roster = buildRoster()
-            local curIdx = 1
-            for i, r in ipairs(roster) do
-                if ipc.oidMatch(r.oid, gameState.neighborOid) then curIdx = i; break end
+            lastPhysSig = ""
+            if liveSync and inRoom then
+                broadcastRoomConfig()
             end
-            local nxt = roster[(curIdx % #roster) + 1]
-            gameState.neighborOid = nxt.oid
-            gameState.neighborName = nxt.name
-            gameState.isPvpNeighbor = isMeNeighbor()
-            broadcastModeState()
-            ui.setNote("الجار الآن هو: " .. nxt.name .. " 🔴", true)
         end,
-        onTogglePvpRadar = function()
-            gameState.pvpRadar = not gameState.pvpRadar
-            broadcastModeState()
+        onCreateCustomRoom = function()
+            pendingCfgBroadcast = true
+            ipc.host(prof.name, prof.oid)
+        end,
+        onJoinPublic = function()
+            pendingCfgBroadcast = false
+            gameState.cfg = defaultRoomCfg()
+            gameState.mode = "COOP"
+            gameState.pvpRadar = false
+            lastPhysSig = ""
+        end,
+        onSaveRoomConfig = function()
+            lastPhysSig = ""
+            if inRoom then
+                broadcastRoomConfig()
+            end
         end,
         onStartPvpRound = function()
-            if not isPvpLike() then gameState.mode = "PVP" end
-            gameState.roundNum = (gameState.roundNum or 1) + 1
-            if (gameState.neighborOid or "") == "" then
-                gameState.neighborOid = ipc.shortOid(prof.oid)
-                gameState.neighborName = prof.name ~= "" and prof.name or "أنت"
+            if not isPvpLike() then
+                gameState.mode = "PVP"
+                gameState.cfg.mode = "PVP"
             end
-            broadcastModeState()
+            local roster = buildRoster()
+            selectRoundNeighbor(roster, gameState.cfg.autoSwap and (gameState.roundNum or 1) >= 1)
+            gameState.roundNum = (gameState.roundNum or 1) + 1
+            broadcastRoomConfig()
             ipc.sendEvent(string.format("PVP_ROUND:%s:%s:%s:%d:%d",
                 gameState.mode,
                 ipc.shortOid(gameState.neighborOid),
@@ -753,8 +1010,12 @@ local function tickGameThread()
         end,
         onStartAct = function(mapName, nameAr)
             levelTransitionUntil = os.clock() + 3.5
-            broadcastModeState()
-            if isPvpLike() then pvpNeedSpawnSetup = true end
+            if isPvpLike() then
+                local roster = buildRoster()
+                selectRoundNeighbor(roster, false)
+                pvpNeedSpawnSetup = true
+            end
+            broadcastRoomConfig()
             ipc.sendEvent("STAGE:" .. mapName)
             ui.toast("جاري تحميل " .. tostring(nameAr or mapName) .. "...", 4.0)
             clearAllPuppets()
@@ -766,6 +1027,10 @@ local function tickGameThread()
             puppet.openStage(mapName)
         end,
         onGiveItem = function()
+            if not gameState.cfg.trade then
+                ui.toast("إهداء الأغراض مغلق في إعدادات الغرفة!", 2.5)
+                return
+            end
             if not inRoom or not isPlayableAct or not myPose then
                 ui.toast("ادخل الأكت مع خويك أولاً عشان تعطيه غرض!", 3.0)
                 return
@@ -786,25 +1051,29 @@ local function tickGameThread()
             local okG, resMsg = puppet.giveHeldItemToFriend(bestPeer.oid or bestPeer.id, bestPeer.name, prof.oid)
             if okG then
                 ipc.addXp(prof, 15, "gifts")
-                ui.toast("🎁 أعطيت " .. bestPeer.name .. ": " .. tostring(resMsg) .. " (+15 XP) ✓", 4.0)
+                ui.toast("أعطيت " .. bestPeer.name .. ": " .. tostring(resMsg) .. " (+15 XP) ✓", 4.0)
             else
                 ui.toast(tostring(resMsg), 3.5)
             end
         end,
         onAbilityV = function()
             if not inRoom or not isPlayableAct or not myPose or (not isPvpLike()) then return end
+            if not gameState.cfg.abilities then
+                ui.toast("القدرات الخاصة مغلقة في إعدادات الغرفة!", 2.5)
+                return
+            end
             if gameState.isPvpNeighbor then
                 if now < gameState.senseCdUntil then
-                    ui.toast("⏳ حس الجار يجهز بعد " .. tostring(math.ceil(gameState.senseCdUntil - now)) .. "ث", 2.0)
+                    ui.toast("حس الجار يجهز بعد " .. tostring(math.ceil(gameState.senseCdUntil - now)) .. "ث", 2.0)
                     return
                 end
                 gameState.senseActiveUntil = now + 3.5
                 gameState.senseCdUntil     = now + 18.0
                 puppet.playSound2DSafe("/Game/Sounds/cutscenes/Act1/sosed_chase_Cue.sosed_chase_Cue", 0.7, 1.15)
-                ui.toast("👁️ تم تفعيل حس الجار لمدة 3.5 ثواني!", 3.5)
+                ui.toast("تم تفعيل حس الجار لمدة 3.5 ثواني!", 3.5)
             else
                 if now < gameState.lureCdUntil then
-                    ui.toast("⏳ التشتيت يجهز بعد " .. tostring(math.ceil(gameState.lureCdUntil - now)) .. "ث", 2.0)
+                    ui.toast("التشتيت يجهز بعد " .. tostring(math.ceil(gameState.lureCdUntil - now)) .. "ث", 2.0)
                     return
                 end
                 gameState.lureCdUntil = now + 15.0
@@ -813,49 +1082,55 @@ local function tickGameThread()
                 local ly = myPose.y + math.sin(yr) * 420.0
                 ipc.sendEvent(string.format("LURE:%.1f:%.1f:%.1f", lx, ly, myPose.z))
                 puppet.playSound2DSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", 0.55, 1.1)
-                ui.toast("🔊 رميت صوت تشتيت قدامك للجار!", 2.5)
+                ui.toast("رميت صوت تشتيت قدامك للجار!", 2.5)
             end
         end,
         onAbilityX = function()
             if not inRoom or not isPlayableAct or (not isPvpLike()) or (not gameState.isPvpNeighbor) then return end
+            if not gameState.cfg.abilities then
+                ui.toast("القدرات الخاصة مغلقة في إعدادات الغرفة!", 2.5)
+                return
+            end
             if now < gameState.rageCdUntil then
-                ui.toast("⏳ اندفاع الغضب يجهز بعد " .. tostring(math.ceil(gameState.rageCdUntil - now)) .. "ث", 2.0)
+                ui.toast("اندفاع الغضب يجهز بعد " .. tostring(math.ceil(gameState.rageCdUntil - now)) .. "ث", 2.0)
                 return
             end
             gameState.rageActiveUntil = now + 4.0
             gameState.rageCdUntil     = now + 20.0
+            lastPhysSig = ""
             puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.1, 1.1)
-            ui.toast("🔥 اندفاع الغضب! سرعتك صارت فائقة 4 ثواني!", 3.5)
+            ui.toast("اندفاع الغضب! سرعتك صارت فائقة 4 ثواني!", 3.5)
         end,
         onQuickComm = function()
             if not inRoom or not isPlayableAct or not myPose then return end
             quickCommIdx = (quickCommIdx % #QUICK_COMMS) + 1
             local txt = QUICK_COMMS[quickCommIdx]
             ipc.sendEvent(string.format("COMM:%.1f:%.1f:%.1f:%s", myPose.x, myPose.y, myPose.z, txt))
-            ui.toast("💬 أرسلت: " .. txt, 2.5)
+            ui.toast("أرسلت: " .. txt, 2.5)
         end,
         onF5Action = function()
             if not isPlayableAct then return end
             if puppet.skipAllCutscenes(inRoom) then
-                ui.toast("⏩ تم تخطي المشهد للجميع!", 3.0)
+                ui.toast("تم تخطي المشهد للجميع!", 3.0)
             elseif inRoom and myPose then
                 ipc.sendEvent(string.format("WHISTLE:%.1f:%.1f:%.1f", myPose.x, myPose.y, myPose.z))
                 puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_mumble_Cue.sosed_mumble_Cue", 0.7, 1.15)
-                if gameState.isAuthority and gameState.mode == "COOP" then
+                if gameState.isAuthority and gameState.mode == "COOP" and gameState.cfg.aiMode ~= "OFF" then
                     puppet.distractAiNeighborTo(myPose.x, myPose.y, myPose.z)
                 end
-                ui.toast("📢 صفّرت لتشتيت الجار!", 2.5)
+                ui.toast("صفّرت لتشتيت الجار!", 2.5)
             end
         end,
         onTeleportFriend = function()
-            if isPvpLike() then
-                ui.toast("النقل السريع مغلق في طور PvP / الغميضة عشان العدالة! 🔥", 3.0)
+            local tp = gameState.cfg.tpPolicy or "COOP"
+            if tp == "OFF" or (tp == "COOP" and isPvpLike()) then
+                ui.toast("النقل السريع مغلق حسب إعدادات الغرفة!", 3.0)
                 return
             end
             local target = peersInSameMap[1] or (net.peers and net.peers[1])
             if target then
                 if puppet.teleportToFriend(target) then
-                    ui.toast("تم نقلك عند " .. target.name .. " ⚡", 3.5)
+                    ui.toast("تم نقلك عند " .. target.name .. " ✓", 3.5)
                 else
                     ui.toast("ادخل الأكت أول عشان تقدر تنتقل لخويك!", 3.5)
                 end
@@ -864,16 +1139,16 @@ local function tickGameThread()
             end
         end,
         onDropPing = function()
-            if not inRoom or not myPose or isPvpLike() then return end
+            if not inRoom or not myPose or (isPvpLike() and gameState.cfg.radar ~= "ON") then return end
             ipc.sendEvent(string.format("PING:%.1f:%.1f:%.1f", myPose.x, myPose.y, myPose.z))
             pingMarkers[#pingMarkers + 1] = {
                 pos = { X = myPose.x, Y = myPose.y, Z = myPose.z + 120.0 },
-                label = "📍 علامتك",
+                label = "علامتك",
                 color = { R = 0.45, G = 0.90, B = 1.0, A = 1.0 },
                 expires = now + 10.0,
                 alwaysShow = true,
             }
-            ui.toast("تم إرسال علامة مكانك لأخوياك 📍", 2.5)
+            ui.toast("تم إرسال علامة مكانك لأخوياك ✓", 2.5)
         end,
     }
 
@@ -921,23 +1196,27 @@ local function tickGameThread()
                 ent.puppet:update(peer, dt)
             end
 
-            -- Overhead Nameplate (Held Item badge + PvP stealth + Neighbor Sense pulse!)
+            -- Overhead Nameplate (Held Item badge + Room Radar Policy + Neighbor Sense pulse!)
             if ent and ent.puppet and ent.puppet:isAlive() then
                 local itemTag = (ent.puppet.heldLabel and ent.puppet.heldLabel ~= "") and (" [" .. ent.puppet.heldLabel .. "]") or ""
-                local prefix = peerIsNgh and "🔴 الجار: " or (sensePulseOn and "👁️ " or "★ ")
+                local prefix = peerIsNgh and "الجار: " or (sensePulseOn and "[حس] " or "★ ")
                 local tagColor = peerIsNgh and { R = 1.0, G = 0.25, B = 0.22, A = 1.0 }
                     or (sensePulseOn and { R = 1.0, G = 0.40, B = 0.20, A = 1.0 } or { R = 1.0, G = 0.92, B = 0.45, A = 1.0 })
                 local maxDistM = nil
                 local noOff = false
                 local forceAlways = false
-                if isPvpLike() and (not gameState.pvpRadar) then
+                local rad = cfg.radar or "SMART"
+                if rad == "OFF" then
                     if sensePulseOn and (not peerIsNgh) then
-                        maxDistM = nil
-                        noOff = false
-                        forceAlways = true
+                        maxDistM = nil; noOff = false; forceAlways = true
                     else
-                        maxDistM = 9
-                        noOff = true
+                        maxDistM = 7; noOff = true
+                    end
+                elseif rad == "SMART" and isPvpLike() then
+                    if sensePulseOn and (not peerIsNgh) then
+                        maxDistM = nil; noOff = false; forceAlways = true
+                    else
+                        maxDistM = 9; noOff = true
                     end
                 end
                 markers[#markers + 1] = {
@@ -950,8 +1229,10 @@ local function tickGameThread()
                 }
             end
 
-            -- PvP / Hide & Seek INSTANT CATCH & HEARTBEAT TENSION CHECK!
+            -- PvP / Hide & Seek / Turbo INSTANT CATCH & HEARTBEAT TENSION CHECK!
             if isPvpLike() and caughtReleaseAt == 0 then
+                local catchRad = tonumber(cfg.catchDist) or 165.0
+                local graceAfterCatch = math.max(3.0, (tonumber(cfg.graceSec) or 5) + 2.8)
                 local dx = peer.x - myPose.x
                 local dy = peer.y - myPose.y
                 local dz = math.abs(peer.z - myPose.z)
@@ -964,14 +1245,14 @@ local function tickGameThread()
                         lastChaseSoundAt = now
                         puppet.playSound2DSafe("/Game/Sounds/cutscenes/Act1/sosed_chase_Cue.sosed_chase_Cue", 0.65, 1.0)
                     end
-                    if now >= pvpGraceUntil and dist2D <= 165.0 and dz <= 135.0 and (now - lastCatchProcessedAt) >= 3.5 then
+                    if now >= pvpGraceUntil and dist2D <= catchRad and dz <= 135.0 and (now - lastCatchProcessedAt) >= 3.5 then
                         lastCatchProcessedAt = now
                         caughtReleaseAt = now + 2.8
-                        pvpGraceUntil = now + 8.0
+                        pvpGraceUntil = now + graceAfterCatch
                         gameState.catchScore = (gameState.catchScore or 0) + 1
                         if ent and ent.puppet then ent.puppet:playCatchAnim(2.5) end
                         puppet.triggerLocalCaught(peer)
-                        ui.banner("💀 تم القبض عليك!\nمسكك الجار " .. peer.name .. " — جاري إعادتك لبداية الماب...", true, 2.9)
+                        ui.banner("تم القبض عليك!\nمسكك الجار " .. peer.name .. " — جاري إعادتك لبداية الماب...", true, 2.9)
                         ipc.sendEvent(string.format("CATCH:%s:%s:%s:%s:%d",
                             ipc.shortOid(prof.oid), tostring(prof.name):gsub("[:|;,%^]", " "),
                             pShort, tostring(peer.name):gsub("[:|;,%^]", " "),
@@ -979,12 +1260,12 @@ local function tickGameThread()
                         ))
                     end
                 elseif gameState.isPvpNeighbor and (not peerIsNgh) then
-                    if now >= pvpGraceUntil and dist2D <= 165.0 and dz <= 135.0 and (now - lastCatchProcessedAt) >= 4.5 then
+                    if now >= pvpGraceUntil and dist2D <= catchRad and dz <= 135.0 and (now - lastCatchProcessedAt) >= 4.5 then
                         lastCatchProcessedAt = now
                         gameState.catchScore = (gameState.catchScore or 0) + 1
                         ipc.addXp(prof, 35, "catches")
                         puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.1, 1.0)
-                        ui.banner("🔥 أمسكت بـ " .. peer.name .. "! (+35 XP)\nمجموع صيداتك: " .. tostring(gameState.catchScore), false, 3.2)
+                        ui.banner("أمسكت بـ " .. peer.name .. "! (+35 XP)\nمجموع صيداتك: " .. tostring(gameState.catchScore), false, 3.2)
                         ipc.sendEvent(string.format("CATCH:%s:%s:%s:%s:%d",
                             pShort, tostring(peer.name):gsub("[:|;,%^]", " "),
                             ipc.shortOid(prof.oid), tostring(prof.name):gsub("[:|;,%^]", " "),
@@ -1013,9 +1294,13 @@ local function tickGameThread()
     end
     pingMarkers = keptPings
 
-    -- Sync Neighbor AI (20Hz + Smart 2-Player AI!) / PvP Safe Park + Doors + Windows + Tumblers + Locks + Cutscenes + Held/Thrown Items!
-    if inRoom and isPlayableAct and hasPlayer and (isPvpLike() or #peersInSameMap > 0) then
-        puppet.tickWorldSync(gameState.isAuthority, isPvpLike(), prof.oid, dt, peersInSameMap)
+    -- Sync Neighbor AI (20Hz + Smart 2-Player AI / Normal / OFF Free-Roam!) / PvP Safe Park + Doors + Windows + Tumblers + Locks + Cutscenes + Held/Thrown Items!
+    if inRoom and isPlayableAct and hasPlayer and (isPvpLike() or cfg.aiMode == "OFF" or #peersInSameMap > 0) then
+        puppet.tickWorldSync(gameState.isAuthority, isPvpLike(), prof.oid, dt, peersInSameMap, {
+            aiMode        = cfg.aiMode,
+            syncLevel     = cfg.syncLevel,
+            catchRadiusCm = cfg.catchDist,
+        })
     end
 
     -- Render Top HUD, Toasts, Dramatic Banners & 3D Floating Name Tags

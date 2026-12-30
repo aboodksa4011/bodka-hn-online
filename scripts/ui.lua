@@ -315,15 +315,23 @@ local function addImage(tree, canvas, tex, x, y, w, h, tint)
     return img
 end
 
-local function styleButton(btn, selected, enabled, tb, bgImg)
+local function styleButton(btn, selected, enabled, tb, bgImg, pinnedActive)
     if not isObj(btn) then return end
-    -- Keep UButton background completely transparent; draw Hello Neighbor's BackButton_1 Image behind selected row!
+    -- Keep UButton background completely transparent; draw Hello Neighbor's BackButton_1 Image behind selected/active row!
     pcall(function()
         btn:SetBackgroundColor({ R = 0.0, G = 0.0, B = 0.0, A = 0.0 })
     end)
     if isObj(bgImg) then
         pcall(function()
-            bgImg:SetVisibility(selected and 3 or 1) -- HitTestInvisible when selected, Collapsed when not
+            if selected then
+                bgImg:SetColorAndOpacity({ R = 0.04, G = 0.04, B = 0.06, A = 0.96 })
+                bgImg:SetVisibility(3) -- HitTestInvisible
+            elseif pinnedActive then
+                bgImg:SetColorAndOpacity({ R = 0.16, G = 0.11, B = 0.02, A = 0.90 })
+                bgImg:SetVisibility(3)
+            else
+                bgImg:SetVisibility(1) -- Collapsed
+            end
         end)
     end
     if isObj(tb) then
@@ -331,16 +339,20 @@ local function styleButton(btn, selected, enabled, tb, bgImg)
             applyTextColor(tb, GREY)
         elseif selected then
             applyTextColor(tb, GOLD)
+        elseif pinnedActive then
+            applyTextColor(tb, CYAN)
         else
             applyTextColor(tb, WHITE)
         end
     end
 end
 
-local function addButton(tree, canvas, x, y, w, h, labelStr, fontSize, enabled)
+local function addButton(tree, canvas, x, y, w, h, labelStr, fontSize, enabled, compactBg, centerText)
     ensureLookAssets()
-    -- Authentic Hello Neighbor crooked black button brush behind the row (visible when selected!)
-    local bgImg = addImage(tree, canvas, Look.texBackBtn or Look.texBack2, x - 12, y - 4, w + 24, h + 8, { R = 0.03, G = 0.03, B = 0.04, A = 0.96 })
+    local padX = compactBg and 2 or 12
+    local padY = compactBg and 2 or 4
+    -- Authentic Hello Neighbor crooked black button brush behind the row (visible when selected or active tab!)
+    local bgImg = addImage(tree, canvas, Look.texBackBtn or Look.texBack2, x - padX, y - padY, w + padX * 2, h + padY * 2, { R = 0.04, G = 0.04, B = 0.06, A = 0.96 })
     if bgImg then pcall(function() bgImg:SetVisibility(1) end) end
 
     local btn = makeWidgetObj(tree, "/Script/UMG.Button")
@@ -350,14 +362,16 @@ local function addButton(tree, canvas, x, y, w, h, labelStr, fontSize, enabled)
     pcall(function()
         local sl = btn:AddChild(tb)
         if isObj(sl) then
-            sl:SetHorizontalAlignment(1) -- Left
+            sl:SetHorizontalAlignment(centerText and 2 or 1) -- 2=Center, 1=Left
             sl:SetVerticalAlignment(2)   -- Center
-            sl:SetPadding({ Left = math.floor(w * 0.06), Top = 0, Right = 12, Bottom = 0 })
+            local lPad = centerText and 6 or math.floor(w * 0.05)
+            local rPad = centerText and 6 or 12
+            sl:SetPadding({ Left = lPad, Top = 0, Right = rPad, Bottom = 0 })
         end
         btn:SetIsEnabled(enabled ~= false)
         btn:SetBackgroundColor({ R = 0.0, G = 0.0, B = 0.0, A = 0.0 })
     end)
-    styleButton(btn, false, enabled ~= false, tb, bgImg)
+    styleButton(btn, false, enabled ~= false, tb, bgImg, false)
     addToCanvas(canvas, btn, x, y, w, h)
     return btn, tb, bgImg
 end
@@ -546,17 +560,19 @@ end
 -- ============================================================================
 local menuOv = nil
 local menuOpen = false
-local screen = "CLOSED" -- CLOSED, NAME, HOME, JOIN, LOBBY, STAGE, CHAR
+local screen = "CLOSED" -- CLOSED, NAME, HOME, JOIN, LOBBY, ROOM_CFG, PROFILE
 local selIdx = 1
+local cfgTab = 1        -- 1=Rules & Modes, 2=Physics & Abilities, 3=World & AI
+local cfgCreateMode = false -- true when creating a new Private Room, false when editing an existing room
+local nameReturnScreen = "HOME"
 local typedText = ""
 local activeTextBox = nil -- native UE4 EditableTextBox for rock-solid Arabic/English typing!
 local noteText = ""
 local noteOk = true
 local drawnSig = ""
-local buttons = {} -- { btn, txt, act, arg, enabled, wasPressed }
+local buttons = {} -- { btn, tb, bgImg, act, arg, enabled, wasPressed, pinnedActive }
 local previewPuppet = nil
 local previewSpin = 0.0
-local selectedStageIdx = 1
 local cursorForcedByUs = false
 local hiddenNativeMenu = nil
 
@@ -837,36 +853,144 @@ local function rebuildScreen(netState, prof, gs)
 
     local connected = netState and (netState.roomId ~= ipc.DIAG_ROOM_ID) and (netState.status == "IN" or netState.status == "CONNECTING")
     local st = (netState and netState.roomId ~= ipc.DIAG_ROOM_ID) and netState.status or "IDLE"
+    local cfg = gs.cfg or {
+        mode = gs.mode or "COOP",
+        stageIdx = 1,
+        neighborPick = "AUTO",
+        roundMin = 3,
+        hideSec = 25,
+        autoSwap = true,
+        playerSpd = 395,
+        neighborSpd = 485,
+        jumpMult = 1.0,
+        catchDist = 165,
+        abilities = true,
+        trade = true,
+        aiMode = "SMART",
+        radar = "SMART",
+        graceSec = 5,
+        syncLevel = "FULL",
+        tpPolicy = "COOP",
+    }
+
+    -- Clean human-readable labels for smart-cycle options & live summary card
+    local function modeLabel(m)
+        if m == "PVP" then return "لاعب ضد الجار (PvP)" end
+        if m == "HIDE" then return "الغميضة المرعبة" end
+        if m == "TURBO" then return "مطاردة توربو السريعة" end
+        return "تعاون القصة (CO-OP)"
+    end
+    local function modeShort(m)
+        if m == "PVP" then return "PvP ضد الجار" end
+        if m == "HIDE" then return "الغميضة" end
+        if m == "TURBO" then return "توربو" end
+        return "تعاون القصة"
+    end
+    local function spdLabel(v, base)
+        if v <= base - 70 then return string.format("بطيء (%d)", v) end
+        if v >= base + 160 then return string.format("صاروخي (%d)", v) end
+        if v >= base + 60 then return string.format("سريع (%d)", v) end
+        return string.format("عادي (%d)", v)
+    end
+    local function jumpLabel(jm)
+        if jm >= 2.0 then return "جاذبية القمر (2.2x)" end
+        if jm >= 1.3 then return "قفز عالي (1.5x)" end
+        return "عادي (1.0x)"
+    end
+    local function catchLabel(cd)
+        if cd >= 210 then return "واسع (2.3m)" end
+        if cd <= 130 then return "ضيق (1.1m)" end
+        return "متوسط (1.6m)"
+    end
+    local function aiLabel(a)
+        if a == "OFF" then return "مغلق (استكشاف حر)" end
+        if a == "NORMAL" then return "عادي (كلاسيك)" end
+        return "ذكي للاعبين"
+    end
+    local function radarLabel(r)
+        if r == "ON" then return "دائما ظاهر" end
+        if r == "OFF" then return "مخفي (هاردكور)" end
+        return "ذكي حسب الطور"
+    end
+    local function tpLabel(tp)
+        if tp == "ALWAYS" then return "مسموح دائما" end
+        if tp == "OFF" then return "مغلق" end
+        return "في التعاون فقط"
+    end
+    local function onOffLabel(b) return b and "تشغيل ✓" or "إيقاف" end
+
+    local stg = puppet.STAGES[cfg.stageIdx or 1] or puppet.STAGES[1]
+    local charObj = puppet.CHARS[prof.charId] or puppet.CHARS[0]
+    local lv, rtitle = ipc.levelInfo(prof.xp or 0)
+
+    -- Helper for positioning a clean zero-collision right-hand info card
+    local function rightCardRect(curPanelW, topOffset, cardH)
+        local minRx = leftX + curPanelW + math.floor(40 * u)
+        local maxRw = math.max(math.floor(330 * u), vw - minRx - math.floor(44 * u))
+        local rw = math.min(math.floor(560 * u), maxRw)
+        local slack = math.max(0, vw - minRx - rw - math.floor(48 * u))
+        local rx = minRx + math.floor(slack * 0.35)
+        local ry = topOffset
+        local rh = math.min(cardH, vh - ry - math.floor(38 * u))
+        return rx, ry, rw, rh
+    end
 
     if screen == "NAME" then
-        local fy = topY + math.floor(110 * u)
-        drawFrame(fy, math.floor(360 * u), "BODKA ONLINE  |  اسم اللاعب")
+        local fy = topY + math.floor(105 * u)
+        drawFrame(fy, math.floor(355 * u), "BODKA ONLINE  |  اسم اللاعب")
         local sub = makeText(tree, "اضغط داخل المربع واكتب اسمك ثم اضغط تأكيد:", smallFont, WHITE)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(70 * u)) end
         drawInputBox(fy + math.floor(104 * u), typedText, "اكتب اسمك هنا...", math.floor(24 * u))
-        addRow(fy + math.floor(182 * u), "تأكيد الاسم  (CONFIRM)", "SAVE_NAME", nil, true)
-        addRow(fy + math.floor(182 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
-        drawNote(fy + math.floor(300 * u))
+        addRow(fy + math.floor(182 * u), "✓  تأكيد الاسم", "SAVE_NAME", nil, true)
+        addRow(fy + math.floor(182 * u) + rowGap, "◀  رجوع", nameReturnScreen == "PROFILE" and "OPEN_PROFILE" or "GO_HOME", nil, true)
+        drawNote(fy + math.floor(298 * u))
 
     elseif screen == "HOME" then
-        local fy = topY + math.floor(10 * u)
-        local frameH = math.floor(118 * u) + 8 * rowGap + math.floor(40 * u)
-        local lv, rtitle = ipc.levelInfo(prof.xp or 0)
-        drawFrame(fy, frameH, "BODKA ONLINE v" .. ipc.MOD_VERSION .. "  —  أونلاين")
-        local sub = makeText(tree, string.format("Lv.%d (%s) · صيدات: %d · نجاة: %d · هدايا: %d",
-            lv, rtitle, prof.catches or 0, prof.survived or 0, prof.gifts or 0), smallFont, GOLD)
+        local homeW = math.min(math.floor(620 * u), math.floor(vw * 0.46))
+        panelW = homeW
+        local fy = math.floor(96 * u)
+        local hRowGap = math.floor(58 * u)
+        local frameH = math.floor(116 * u) + 5 * hRowGap + math.floor(44 * u)
+        drawFrame(fy, frameH, "BODKA ONLINE v" .. ipc.MOD_VERSION .. "  |  القائمة الرئيسية")
+
+        local sub = makeText(tree, string.format("مرحباً %s  ·  Lv.%d (%s)",
+            prof.name ~= "" and prof.name or "Player", lv, rtitle), math.floor(16 * u), GOLD)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
 
-        local y0 = fy + math.floor(104 * u)
-        addRow(y0 + 0 * rowGap, "سيرفر BODKA العام  (BDK-N5BN)", "JOIN_PUBLIC", nil, true)
-        addRow(y0 + 1 * rowGap, "إنشاء غرفة خاصة  (HOST)", "HOST_ROOM", nil, true)
-        addRow(y0 + 2 * rowGap, "دخول بكود غرفة  (JOIN CODE)", "OPEN_JOIN", nil, true)
-        addRow(y0 + 3 * rowGap, "الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true)
-        addRow(y0 + 4 * rowGap, "الاسم: " .. (prof.name ~= "" and prof.name or "Player"), "OPEN_NAME", nil, true)
-        addRow(y0 + 5 * rowGap, "اختبار الصوت  (طووووط!)", "TEST_HORN", nil, true)
-        addRow(y0 + 6 * rowGap, "فحص التحديثات  (UPDATE)", "CHECK_UPDATE", nil, true)
-        addRow(y0 + 7 * rowGap, "إغلاق القائمة  (ESC)", "CLOSE", nil, true)
-        drawNote(y0 + 8 * rowGap + math.floor(6 * u))
+        local y0 = fy + math.floor(108 * u)
+        addRow(y0 + 0 * hRowGap, "▶  السيرفر العام  (BDK-N5BN)", "JOIN_PUBLIC", nil, true)
+        addRow(y0 + 1 * hRowGap, "★  إنشاء غرفة خاصة  (إعدادات متقدمة)", "OPEN_CREATE_ROOM", nil, true)
+        addRow(y0 + 2 * hRowGap, "▶  دخول بكود غرفة  (JOIN CODE)", "OPEN_JOIN", nil, true)
+        addRow(y0 + 3 * hRowGap, "★  ملفي والشخصية والإعدادات", "OPEN_PROFILE", nil, true)
+        addRow(y0 + 4 * hRowGap, "✕  إغلاق القائمة  (ESC)", "CLOSE", nil, true)
+        drawNote(y0 + 5 * hRowGap + math.floor(4 * u))
+
+        -- Clean Right-Hand Player Card (zero clutter!)
+        local rx, ry, rw, rh = rightCardRect(homeW, fy + math.floor(26 * u), math.floor(410 * u))
+        addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
+        local rt = makeText(tree, "بطاقة اللاعب  (PROFILE)", math.floor(21 * u), GOLD)
+        if rt then addToCanvas(canvas, rt, rx + math.floor(28 * u), ry + math.floor(24 * u)) end
+
+        local infoLines = {
+            { "الاسم:  " .. (prof.name ~= "" and prof.name or "Player"), WHITE },
+            { string.format("المستوى:  Lv.%d — %s", lv, rtitle), CYAN },
+            { "الشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), WHITE },
+            { string.format("الإحصائيات:  صيدات %d  ·  نجاة %d  ·  هدايا %d", prof.catches or 0, prof.survived or 0, prof.gifts or 0), GOLD },
+        }
+        for idx, it in ipairs(infoLines) do
+            local lt = makeText(tree, it[1], math.floor(17 * u), it[2])
+            if lt then addToCanvas(canvas, lt, rx + math.floor(28 * u), ry + math.floor(66 * u) + (idx - 1) * math.floor(36 * u)) end
+        end
+
+        local tipY = ry + math.floor(228 * u)
+        local tipH = makeText(tree, "دليل سريع:", math.floor(16 * u), GOLD)
+        local tip1 = makeText(tree, "• السيرفر العام: ادخل العب فوراً مع الجميع", math.floor(15 * u), WHITE)
+        local tip2 = makeText(tree, "• غرفة خاصة: 3 أقسام و 16 إعداد لكل شي باللعبة!", math.floor(15 * u), GREEN)
+        local tip3 = makeText(tree, "• فتح / إغلاق القائمة بأي وقت:  M  أو  F8", math.floor(15 * u), CYAN)
+        if tipH then addToCanvas(canvas, tipH, rx + math.floor(28 * u), tipY) end
+        if tip1 then addToCanvas(canvas, tip1, rx + math.floor(28 * u), tipY + math.floor(30 * u)) end
+        if tip2 then addToCanvas(canvas, tip2, rx + math.floor(28 * u), tipY + math.floor(58 * u)) end
+        if tip3 then addToCanvas(canvas, tip3, rx + math.floor(28 * u), tipY + math.floor(86 * u)) end
 
     elseif screen == "JOIN" then
         local fy = topY + math.floor(100 * u)
@@ -875,68 +999,188 @@ local function rebuildScreen(netState, prof, gs)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(70 * u)) end
         drawInputBox(fy + math.floor(104 * u), typedText, "BDK-XXXX", math.floor(26 * u))
         local busy = (st == "CONNECTING")
-        addRow(fy + math.floor(182 * u), busy and "جاري الاتصال..." or "دخول الغرفة  (JOIN)", "DO_JOIN", nil, not busy)
-        addRow(fy + math.floor(182 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
+        addRow(fy + math.floor(182 * u), busy and "جاري الاتصال..." or "▶  دخول الغرفة  (JOIN)", "DO_JOIN", nil, not busy)
+        addRow(fy + math.floor(182 * u) + rowGap, "◀  رجوع", "GO_HOME", nil, true)
         drawNote(fy + math.floor(304 * u))
 
-    elseif screen == "STAGE" then
-        local fy = topY + math.floor(40 * u)
-        local frameH = math.floor(105 * u) + (#puppet.STAGES + 1) * rowGap + math.floor(35 * u)
-        drawFrame(fy, frameH, "اختيار الأكت  (SELECT ACT)")
-        local y0 = fy + math.floor(86 * u)
-        for idx, stg in ipairs(puppet.STAGES) do
-            local mark = (idx == selectedStageIdx) and "  ★" or ""
-            addRow(y0 + (idx - 1) * rowGap, stg.nameAr .. mark, "PICK_STAGE", idx, true)
-        end
-        addRow(y0 + #puppet.STAGES * rowGap, "رجوع للوبي  (BACK)", "GO_LOBBY", nil, true)
+    elseif screen == "PROFILE" then
+        local profW = math.min(math.floor(620 * u), math.floor(vw * 0.46))
+        panelW = profW
+        local fy = math.floor(86 * u)
+        local pGap = math.floor(54 * u)
+        local frameH = math.floor(114 * u) + 6 * pGap + math.floor(42 * u)
+        drawFrame(fy, frameH, "ملفي والشخصية والإعدادات")
 
-    elseif screen == "CHAR" then
-        local fy = topY + math.floor(60 * u)
-        local frameH = math.floor(125 * u) + (puppet.CHAR_COUNT + 1) * rowGap + math.floor(35 * u)
-        drawFrame(fy, frameH, "اختيار الشخصية  (CHARACTER)")
-        local sub = makeText(tree, "شكلك اللي يشوفونه أخوياك داخل اللعب:", smallFont, GOLD)
+        local sub = makeText(tree, string.format("Lv.%d (%s)  ·  معاينة ثلاثية الأبعاد مباشرة على اليمين ▶", lv, rtitle), smallFont, GOLD)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
+
         local y0 = fy + math.floor(104 * u)
-        for cid = 0, puppet.CHAR_COUNT - 1 do
-            local ch = puppet.CHARS[cid]
-            local nowMark = (cid == prof.charId) and "  ✓" or ""
-            addRow(y0 + cid * rowGap, ch.nameAr .. nowMark, "PICK_CHAR", cid, true)
+        addRow(y0 + 0 * pGap, "الشخصية:  ◀  " .. (charObj and charObj.nameAr or "نيكي") .. "  ▶", "CYCLE_CHAR", 1, true)
+        addRow(y0 + 1 * pGap, "اسم اللاعب:  " .. (prof.name ~= "" and prof.name or "Player") .. "  [تعديل]", "OPEN_NAME_FROM_PROFILE", nil, true)
+        addRow(y0 + 2 * pGap, "أسماء اللاعبين خلف الجدران:  " .. onOffLabel(prof.showThroughWalls), "TOGGLE_WALLTAG", nil, true)
+        addRow(y0 + 3 * pGap, "اختبار الصوت  (طووووط!)", "TEST_HORN", nil, true)
+        addRow(y0 + 4 * pGap, "فحص تحديثات المود  (v" .. ipc.MOD_VERSION .. ")", "CHECK_UPDATE", nil, true)
+        addRow(y0 + 5 * pGap, "◀  رجوع", connected and "GO_LOBBY" or "GO_HOME", nil, true)
+        drawNote(y0 + 6 * pGap + math.floor(4 * u))
+
+    elseif screen == "ROOM_CFG" then
+        local cfgW = math.min(math.floor(720 * u), math.floor(vw * 0.52))
+        panelW = cfgW
+        local fy = math.floor(56 * u)
+        local innerX = leftX + math.floor(34 * u)
+        local innerW = cfgW - math.floor(68 * u)
+        local cfgRowH = math.floor(44 * u)
+        local cfgGap  = math.floor(52 * u)
+        local titleStr = cfgCreateMode
+            and "إنشاء غرفة خاصة  —  إعدادات متقدمة"
+            or  "إعدادات الغرفة المتقدمة  (مباشر)"
+        drawFrame(fy, math.floor(600 * u), titleStr)
+
+        -- 3 Clean Horizontal Section Tabs!
+        local tabY = fy + math.floor(66 * u)
+        local tabH = math.floor(42 * u)
+        local tabGap = math.floor(10 * u)
+        local tabW = math.floor((innerW - tabGap * 2) / 3)
+        local tabs = {
+            { idx = 1, label = "1. القواعد والأطوار" },
+            { idx = 2, label = "2. الفيزياء والقدرات" },
+            { idx = 3, label = "3. العالم والذكاء" },
+        }
+        for i, tbInfo in ipairs(tabs) do
+            local tx = innerX + (i - 1) * (tabW + tabGap)
+            local btn, tb, bgImg = addButton(tree, canvas, tx, tabY, tabW, tabH, tbInfo.label, math.floor(16 * u), true, true, true)
+            if btn then
+                buttons[#buttons + 1] = {
+                    btn = btn, tb = tb, bgImg = bgImg,
+                    label = tbInfo.label, act = "CFG_TAB", arg = tbInfo.idx,
+                    enabled = true, wasPressed = false, pinnedActive = (cfgTab == tbInfo.idx),
+                }
+            end
         end
-        addRow(y0 + puppet.CHAR_COUNT * rowGap, "رجوع  (BACK)", connected and "GO_LOBBY" or "GO_HOME", nil, true)
+
+        local secHints = {
+            "قسم القواعد والأطوار — اضغط الخيار أو أسهم ◀ ▶ للتغيير:",
+            "قسم الفيزياء والقدرات — سرعة وجاذبية وقدرات خاصة للجميع:",
+            "قسم العالم والذكاء — تحكم بالجار AI والرادار وقوة التزامن:",
+        }
+        local secT = makeText(tree, secHints[cfgTab] or secHints[1], math.floor(14 * u), CYAN)
+        if secT then addToCanvas(canvas, secT, innerX + math.floor(6 * u), fy + math.floor(120 * u)) end
+
+        local function addCfgRow(rowIndex, labelStr, keyName)
+            local y = fy + math.floor(150 * u) + rowIndex * cfgGap
+            local btn, tb, bgImg = addButton(tree, canvas, innerX, y, innerW, cfgRowH, labelStr, math.floor(18 * u), true, false, false)
+            if btn then
+                buttons[#buttons + 1] = {
+                    btn = btn, tb = tb, bgImg = bgImg,
+                    label = labelStr, act = "CFG_OPT", arg = keyName,
+                    enabled = true, wasPressed = false, pinnedActive = false,
+                }
+            end
+        end
+
+        local nghDisplay = (cfg.neighborPick == "AUTO" or (cfg.neighborPick or "") == "")
+            and "عشوائي عند البدء"
+            or  ((gs.neighborName and gs.neighborName ~= "") and gs.neighborName or cfg.neighborPick)
+        local roundStr = (cfg.roundMin == 0) and "مفتوح بدون وقت" or (tostring(cfg.roundMin or 3) .. " دقائق")
+
+        if cfgTab == 1 then
+            addCfgRow(0, "الطور:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "mode")
+            addCfgRow(1, "الأكت (الماب):  ◀  " .. stg.nameAr .. "  ▶", "stageIdx")
+            addCfgRow(2, "تعيين الجار (PvP):  ◀  " .. nghDisplay .. "  ▶", "neighbor")
+            addCfgRow(3, "مدة الجولة:  ◀  " .. roundStr .. "  ▶", "roundMin")
+            addCfgRow(4, "وقت التخبي (غميضة):  ◀  " .. tostring(cfg.hideSec or 25) .. " ثانية  ▶", "hideSec")
+            addCfgRow(5, "تبديل الجار تلقائياً كل جولة:  ◀  " .. onOffLabel(cfg.autoSwap) .. "  ▶", "autoSwap")
+        elseif cfgTab == 2 then
+            addCfgRow(0, "سرعة اللاعبين:  ◀  " .. spdLabel(cfg.playerSpd or 395, 395) .. "  ▶", "playerSpd")
+            addCfgRow(1, "سرعة الجار (PvP):  ◀  " .. spdLabel(cfg.neighborSpd or 485, 485) .. "  ▶", "neighborSpd")
+            addCfgRow(2, "القفز والجاذبية:  ◀  " .. jumpLabel(cfg.jumpMult or 1.0) .. "  ▶", "jumpMult")
+            addCfgRow(3, "مسافة القبض (PvP):  ◀  " .. catchLabel(cfg.catchDist or 165) .. "  ▶", "catchDist")
+            addCfgRow(4, "القدرات الخاصة (V و X):  ◀  " .. onOffLabel(cfg.abilities) .. "  ▶", "abilities")
+            addCfgRow(5, "إهداء الأغراض بين الأخويا (G):  ◀  " .. onOffLabel(cfg.trade) .. "  ▶", "trade")
+        else
+            addCfgRow(0, "ذكاء الجار (AI):  ◀  " .. aiLabel(cfg.aiMode) .. "  ▶", "aiMode")
+            addCfgRow(1, "رادار الأسماء:  ◀  " .. radarLabel(cfg.radar) .. "  ▶", "radar")
+            addCfgRow(2, "حماية بداية الجولة:  ◀  " .. ((cfg.graceSec == 0) and "فوري (0ث)" or (tostring(cfg.graceSec or 5) .. " ثواني")) .. "  ▶", "graceSec")
+            addCfgRow(3, "قوة مزامنة العالم:  ◀  " .. ((cfg.syncLevel == "LITE") and "خفيف (للنت الضعيف)" or "كامل 100% (20Hz)") .. "  ▶", "syncLevel")
+            addCfgRow(4, "النقل السريع (F6):  ◀  " .. tpLabel(cfg.tpPolicy) .. "  ▶", "tpPolicy")
+            addCfgRow(5, "↺  إعادة كل الإعدادات للافتراضي", "reset")
+        end
+
+        -- Clean Bottom 2-Button Action Bar (Confirm/Create + Back)
+        local actY = fy + math.floor(472 * u)
+        local actH = math.floor(48 * u)
+        local primW = math.floor(innerW * 0.66)
+        local backW = innerW - primW - math.floor(14 * u)
+        local primLbl = cfgCreateMode and "▶  إنشاء الغرفة بهذه الإعدادات" or "✓  حفظ ومزامنة للجميع"
+        local pBtn, pTb, pBg = addButton(tree, canvas, innerX, actY, primW, actH, primLbl, math.floor(19 * u), true, true, true)
+        if pBtn then
+            buttons[#buttons + 1] = {
+                btn = pBtn, tb = pTb, bgImg = pBg,
+                label = primLbl, act = cfgCreateMode and "CREATE_CUSTOM_ROOM" or "SAVE_ROOM_CFG",
+                arg = nil, enabled = true, wasPressed = false, pinnedActive = true,
+            }
+        end
+        local bBtn, bTb, bBg = addButton(tree, canvas, innerX + primW + math.floor(14 * u), actY, backW, actH, "◀  رجوع", math.floor(18 * u), true, true, true)
+        if bBtn then
+            buttons[#buttons + 1] = {
+                btn = bBtn, tb = bTb, bgImg = bBg,
+                label = "◀  رجوع", act = cfgCreateMode and "GO_HOME" or "GO_LOBBY",
+                arg = nil, enabled = true, wasPressed = false, pinnedActive = false,
+            }
+        end
+        drawNote(fy + math.floor(534 * u))
+
+        -- Right-Hand Live Summary Card showing ALL 3 sections at a glance!
+        local rx, ry, rw, rh = rightCardRect(cfgW, fy + math.floor(24 * u), math.floor(555 * u))
+        addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
+        local sTitle = makeText(tree, "ملخص إعدادات الغرفة", math.floor(21 * u), GOLD)
+        if sTitle then addToCanvas(canvas, sTitle, rx + math.floor(26 * u), ry + math.floor(22 * u)) end
+
+        local sumLines = {
+            { "[1] القواعد والأطوار", GOLD },
+            { "  • الطور: " .. modeLabel(cfg.mode), WHITE },
+            { "  • الأكت: " .. stg.nameAr, WHITE },
+            { "  • الجولة: " .. roundStr .. "  ·  التخبي: " .. tostring(cfg.hideSec or 25) .. "ث", WHITE },
+            { "  • الجار: " .. nghDisplay .. (cfg.autoSwap and " (تبديل تلقائي)" or ""), WHITE },
+            { "[2] الفيزياء والقدرات", GOLD },
+            { "  • السرعة: لاعب " .. tostring(cfg.playerSpd or 395) .. " / جار " .. tostring(cfg.neighborSpd or 485), WHITE },
+            { "  • القفز: " .. jumpLabel(cfg.jumpMult or 1.0) .. "  ·  القبض: " .. catchLabel(cfg.catchDist or 165), WHITE },
+            { "  • القدرات: " .. onOffLabel(cfg.abilities) .. "  ·  الإهداء: " .. onOffLabel(cfg.trade), WHITE },
+            { "[3] العالم والذكاء", GOLD },
+            { "  • ذكاء الجار: " .. aiLabel(cfg.aiMode), CYAN },
+            { "  • الرادار: " .. radarLabel(cfg.radar) .. "  ·  النقل: " .. tpLabel(cfg.tpPolicy), WHITE },
+            { "  • التزامن: " .. ((cfg.syncLevel == "LITE") and "خفيف" or "كامل 100%") .. "  ·  الحماية: " .. tostring(cfg.graceSec or 5) .. "ث", WHITE },
+        }
+        local sy = ry + math.floor(62 * u)
+        for _, sl in ipairs(sumLines) do
+            local isHdr = (sl[2] == GOLD)
+            local stLine = makeText(tree, sl[1], math.floor((isHdr and 16 or 14) * u), sl[2])
+            if stLine then addToCanvas(canvas, stLine, rx + math.floor(24 * u), sy) end
+            sy = sy + math.floor((isHdr and 30 or 27) * u)
+        end
+        local tipBot = makeText(tree, "كل الإعدادات تتزامن تلقائياً لجميع اللاعبين ✓", math.floor(14 * u), GREEN)
+        if tipBot then addToCanvas(canvas, tipBot, rx + math.floor(24 * u), ry + rh - math.floor(38 * u)) end
 
     elseif screen == "LOBBY" then
+        local lobW = math.min(math.floor(640 * u), math.floor(vw * 0.47))
+        panelW = lobW
         local isHost = netState and netState.isHost
         local invCode = (netState and netState.inviteCode ~= "") and netState.inviteCode or "....."
         local pingVal = (netState and netState.ping or 0)
         local coloVal = (netState and netState.colo or "EDGE")
         local peers = (netState and netState.peers) or {}
-        local stg = puppet.STAGES[selectedStageIdx] or puppet.STAGES[1]
-        local isPvp = (gs.mode == "PVP" or gs.mode == "HIDE")
-        local isHide = (gs.mode == "HIDE")
-        local nghName = (gs.neighborName and gs.neighborName ~= "") and gs.neighborName or (prof.name ~= "" and prof.name or "أنت")
+        local isPvp = (cfg.mode == "PVP" or cfg.mode == "HIDE" or cfg.mode == "TURBO")
         local inAct = (gs.inAct == true)
 
-        local lobbyRowH = math.floor(42 * u)
-        local lobbyGap  = math.floor(48 * u)
-        local function addLobbyRow(y, labelStr, act, arg, enabled)
-            local en = (enabled ~= false)
-            local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y, panelW - math.floor(68 * u), lobbyRowH, labelStr, math.floor(18 * u), en)
-            if btn then
-                buttons[#buttons + 1] = { btn = btn, tb = tb, bgImg = bgImg, label = labelStr, act = act, arg = arg, enabled = en, wasPressed = false }
-            end
-        end
-
-        local totalRows = isPvp and (inAct and 10 or 9) or (inAct and 9 or 8)
-        local fy = math.floor(52 * u)
+        local fy = math.floor(72 * u)
+        local lobRowH = math.floor(46 * u)
+        local lobGap  = math.floor(54 * u)
         local y0 = fy + math.floor(156 * u)
-        local frameH = (y0 - fy) + totalRows * lobbyGap + math.floor(42 * u)
-        local titleStr = isHide and "لوبي الغميضة المرعبة  (HIDE & SEEK 👻)"
-            or (isPvp and "لوبي لاعب ضد الجار  (PvP 🔥)"
-            or (isHost and "لوبي المضيف  (HOST)" or "لوبي الأونلاين  (LOBBY)"))
-        drawFrame(fy, frameH, titleStr)
+        local frameH = (y0 - fy) + 6 * lobGap + math.floor(56 * u)
+        drawFrame(fy, frameH, "لوبي " .. modeShort(cfg.mode) .. "  |  " .. (isHost and "المضيف" or "متصل"))
 
         local codeLine = makeText(tree, "كود الغرفة:  " .. invCode, math.floor(26 * u), GOLD)
-        if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(62 * u)) end
+        if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(64 * u)) end
 
         local statusLine, statusColor
         if st == "CONNECTING" then
@@ -951,94 +1195,91 @@ local function rebuildScreen(netState, prof, gs)
         local stT = makeText(tree, statusLine, math.floor(14 * u), statusColor)
         if stT then addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(110 * u)) end
 
-        local modeBtnLabel = isHide and "الطور: الغميضة المرعبة (25ث تخبي 👻) [تبديل]"
-            or (isPvp and "الطور: لاعب ضد الجار (PvP 🔥) [تبديل]"
-            or "الطور: تعاون القصة (CO-OP 🤝) [تبديل]")
-
-        local rowI = 0
-        if isPvp then
-            local startLbl = isHide
-                and (inAct and "ابدأ جولة الغميضة الآن! 👻" or ("ابدأ الغميضة للجميع: " .. stg.nameEn))
-                or  (inAct and "ابدأ جولة ضد الجار الآن! 🔥" or ("ابدأ PvP للجميع: " .. stg.nameEn))
-            addLobbyRow(y0 + rowI * lobbyGap, startLbl, inAct and "START_PVP_ROUND" or "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addLobbyRow(y0 + rowI * lobbyGap, modeBtnLabel, "TOGGLE_MODE", nil, true); rowI = rowI + 1
-            addLobbyRow(y0 + rowI * lobbyGap, "من هو الجار؟: " .. nghName .. "  (تبديل)", "CYCLE_NEIGHBOR", nil, true); rowI = rowI + 1
-        else
-            addLobbyRow(y0 + rowI * lobbyGap, (isHost and "ابدأ الأكت للجميع: " or "دخول الأكت الآن: ") .. stg.nameEn, "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addLobbyRow(y0 + rowI * lobbyGap, modeBtnLabel, "TOGGLE_MODE", nil, true); rowI = rowI + 1
-        end
-        addLobbyRow(y0 + rowI * lobbyGap, "الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
-        addLobbyRow(y0 + rowI * lobbyGap, "نسخ الكود: " .. invCode, "COPY_CODE", nil, invCode ~= "....."); rowI = rowI + 1
-        if inAct then
-            addLobbyRow(y0 + rowI * lobbyGap, "إعطاء الغرض اللي بيدك لخويك  (G 🎁)", "GIVE_ITEM", nil, #peers > 0); rowI = rowI + 1
-        else
-            addLobbyRow(y0 + rowI * lobbyGap, "الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true); rowI = rowI + 1
-        end
-        if isPvp then
-            addLobbyRow(y0 + rowI * lobbyGap, "رادار الأسماء في PvP: " .. (gs.pvpRadar and "تشغيل" or "إيقاف (واقعي ✓)"), "TOGGLE_PVP_RADAR", nil, true); rowI = rowI + 1
-        else
-            addLobbyRow(y0 + rowI * lobbyGap, "الاسم خلف الجدران: " .. (prof.showThroughWalls and "تشغيل ✓" or "إيقاف"), "TOGGLE_WALLTAG", nil, true); rowI = rowI + 1
-            if #peers > 0 then
-                addLobbyRow(y0 + rowI * lobbyGap, "نقل سريع عند خويك  (F6)", "TP_FRIEND", nil, true); rowI = rowI + 1
+        local function addLobRow(idx, labelStr, act, arg, enabled)
+            local en = (enabled ~= false)
+            local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y0 + idx * lobGap, lobW - math.floor(68 * u), lobRowH, labelStr, math.floor(19 * u), en, false, false)
+            if btn then
+                buttons[#buttons + 1] = { btn = btn, tb = tb, bgImg = bgImg, label = labelStr, act = act, arg = arg, enabled = en, wasPressed = false, pinnedActive = false }
             end
         end
-        addLobbyRow(y0 + rowI * lobbyGap, "العودة للعب  (ESC)", "CLOSE", nil, true); rowI = rowI + 1
-        addLobbyRow(y0 + rowI * lobbyGap, "مغادرة الغرفة  (LEAVE)", "LEAVE_ROOM", nil, true); rowI = rowI + 1
-        drawNote(y0 + rowI * lobbyGap + math.floor(4 * u))
 
-        -- Right-hand Hello Neighbor Back2 Roster Card (guaranteed zero collision with left panel!)
-        local minRx = leftX + panelW + math.floor(40 * u)
-        local rw = math.min(math.floor(540 * u), math.max(math.floor(330 * u), vw - minRx - math.floor(42 * u)))
-        local rx = math.max(minRx, vw - rw - math.floor(50 * u))
-        local ry = fy + math.floor(30 * u)
-        local rh = math.floor(605 * u)
+        local startLbl, startAct
+        if isPvp and inAct then
+            startLbl, startAct = "▶  ابدأ جولة " .. modeShort(cfg.mode) .. " الآن!", "START_PVP_ROUND"
+        else
+            startLbl = (isHost and "▶  ابدأ اللعب للجميع:  " or "▶  دخول اللعب الآن:  ") .. stg.nameAr
+            startAct = "START_ACT"
+        end
+
+        -- ONLY 6 ultra-clean buttons (1 smart button per job, ZERO clutter!)
+        addLobRow(0, startLbl, startAct, nil, st == "IN")
+        addLobRow(1, "الطور السريع:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "LOBBY_CYCLE_MODE", 1, true)
+        addLobRow(2, "★  إعدادات الغرفة المتقدمة  (3 أقسام · 16 خيار)", "OPEN_ROOM_CFG", nil, true)
+        addLobRow(3, "نسخ كود الغرفة:  " .. invCode, "COPY_CODE", nil, invCode ~= ".....")
+        if inAct and cfg.trade then
+            addLobRow(4, "إهداء الغرض بيدك لخويك  (G)", "GIVE_ITEM", nil, #peers > 0)
+        else
+            addLobRow(4, "ملفي والشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), "OPEN_PROFILE", nil, true)
+        end
+        addLobRow(5, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
+
+        local escHint = makeText(tree, "اضغط ESC للعودة للعب مباشرة", math.floor(14 * u), GREY)
+        if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 6 * lobGap + math.floor(4 * u)) end
+        drawNote(y0 + 6 * lobGap + math.floor(26 * u))
+
+        -- Clean 3-Section Right Card: Rules + Roster + Compact Shortcuts
+        local rx, ry, rw, rh = rightCardRect(lobW, fy + math.floor(26 * u), math.floor(540 * u))
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
 
-        local modeShort = isHide and "الغميضة 👻" or (isPvp and "PvP 🔥" or "تعاون 🤝")
-        local rTitle = makeText(tree, string.format("اللاعبون (%d / 8) · %s", #peers + 1, modeShort), math.floor(21 * u), GOLD)
-        if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(26 * u), ry + math.floor(22 * u)) end
+        -- Section 1: Active Room Rules Summary
+        local rRulesT = makeText(tree, "إعدادات الغرفة الحالية:", math.floor(18 * u), GOLD)
+        if rRulesT then addToCanvas(canvas, rRulesT, rx + math.floor(26 * u), ry + math.floor(20 * u)) end
+        local rLine1 = makeText(tree, string.format("%s  ·  %s  ·  %s",
+            modeShort(cfg.mode), stg.nameEn, (cfg.roundMin == 0) and "وقت مفتوح" or (tostring(cfg.roundMin) .. "د")), math.floor(15 * u), CYAN)
+        local rLine2 = makeText(tree, string.format("سرعة %d  ·  قفز %.1fx  ·  AI: %s  ·  رادار: %s",
+            cfg.playerSpd or 395, cfg.jumpMult or 1.0, aiLabel(cfg.aiMode), radarLabel(cfg.radar)), math.floor(14 * u), WHITE)
+        if rLine1 then addToCanvas(canvas, rLine1, rx + math.floor(26 * u), ry + math.floor(50 * u)) end
+        if rLine2 then addToCanvas(canvas, rLine2, rx + math.floor(26 * u), ry + math.floor(74 * u)) end
 
-        local lv, _ = ipc.levelInfo(prof.xp or 0)
-        local myRoleStr = isPvp and (gs.isPvpNeighbor and "🔴 الجار" or "🟢 متسلل") or (isHost and "المضيف" or "أنت")
-        local meRow = makeText(tree, string.format("★ %s  [Lv.%d · %s]", prof.name, lv, myRoleStr), math.floor(17 * u), (isPvp and gs.isPvpNeighbor) and RED or GREEN)
-        if meRow then addToCanvas(canvas, meRow, rx + math.floor(26 * u), ry + math.floor(64 * u)) end
+        -- Section 2: Connected Roster
+        local rTitle = makeText(tree, string.format("اللاعبون (%d / 8)", #peers + 1), math.floor(19 * u), GOLD)
+        if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(26 * u), ry + math.floor(114 * u)) end
 
-        local py = ry + math.floor(102 * u)
+        local myRoleStr = isPvp and (gs.isPvpNeighbor and "الجار" or "متسلل") or (isHost and "المضيف" or "أنت")
+        local meRow = makeText(tree, string.format("★ %s  [Lv.%d · %s]", prof.name, lv, myRoleStr), math.floor(16 * u), (isPvp and gs.isPvpNeighbor) and RED or GREEN)
+        if meRow then addToCanvas(canvas, meRow, rx + math.floor(26 * u), ry + math.floor(148 * u)) end
+
+        local py = ry + math.floor(180 * u)
         if #peers == 0 then
             local emptyT = makeText(tree, "بانتظار دخول خويك بالكود " .. invCode .. "...", smallFont, GREY)
             if emptyT then addToCanvas(canvas, emptyT, rx + math.floor(26 * u), py) end
         else
             for idx, pr in ipairs(peers) do
-                if idx > 7 then break end
+                if idx > 6 then break end
                 local prIsNgh = isPvp and (ipc.oidMatch(pr.oid, gs.neighborOid) or pr.isPvpNeighbor)
-                local roleBadge = isPvp and (prIsNgh and "🔴 الجار" or "🟢 متسلل") or (puppet.CHARS[pr.charId] and puppet.CHARS[pr.charId].nameEn or "NICKY")
+                local roleBadge = isPvp and (prIsNgh and "الجار" or "متسلل") or (puppet.CHARS[pr.charId] and puppet.CHARS[pr.charId].nameEn or "NICKY")
                 local line = string.format("● %s  [%s · %dms]", pr.name, roleBadge, pr.ping or 20)
-                local pt = makeText(tree, line, math.floor(16 * u), prIsNgh and RED or WHITE)
-                if pt then addToCanvas(canvas, pt, rx + math.floor(26 * u), py + (idx - 1) * math.floor(32 * u)) end
+                local pt = makeText(tree, line, math.floor(15 * u), prIsNgh and RED or WHITE)
+                if pt then addToCanvas(canvas, pt, rx + math.floor(26 * u), py + (idx - 1) * math.floor(29 * u)) end
             end
         end
 
-        local guideY = ry + rh - math.floor(205 * u)
-        local g1 = makeText(tree, "الاختصارات والقدرات الخاصة (v3.0):", smallFont, GOLD)
-        local g2 = makeText(tree, "M / F8 : القائمة · G : أعطِ غرض لخويك 🎁", math.floor(14 * u), CYAN)
-        local g3 = makeText(tree, "H : نداء تكتيكي سريع (تعال / الجار عندي / مفتاح!)", math.floor(14 * u), WHITE)
-        local g4 = makeText(tree, "V : حس الجار (للجار) / تشتيت صوتي (للمتسلل)", math.floor(14 * u), GOLD)
-        local g5 = makeText(tree, "X : اندفاع الغضب للجار (سرعة فائقة 4 ثواني!)", math.floor(14 * u), RED)
-        local g6 = makeText(tree, "F5 : تخطي المشهد / تشتيت الجار AI", math.floor(14 * u), WHITE)
-        local g7 = makeText(tree, "F6 : نقل (تعاون) · F7 : علامة · F9 : إخفاء HUD", math.floor(14 * u), WHITE)
+        -- Section 3: Compact Shortcuts Footer
+        local guideY = ry + rh - math.floor(126 * u)
+        local g1 = makeText(tree, "أهم الاختصارات:", math.floor(16 * u), GOLD)
+        local g2 = makeText(tree, "M / F8 : القائمة  ·  G : إهداء غرض  ·  H : نداء سريع", math.floor(14 * u), CYAN)
+        local g3 = makeText(tree, "V / X : قدرات الطور  ·  F5 : تخطي مشهد / تشتيت الجار", math.floor(14 * u), WHITE)
+        local g4 = makeText(tree, "F6 : نقل سريع  ·  F7 : علامة  ·  F9 : إخفاء الشريط", math.floor(14 * u), WHITE)
         if g1 then addToCanvas(canvas, g1, rx + math.floor(26 * u), guideY) end
-        if g2 then addToCanvas(canvas, g2, rx + math.floor(26 * u), guideY + math.floor(24 * u)) end
-        if g3 then addToCanvas(canvas, g3, rx + math.floor(26 * u), guideY + math.floor(46 * u)) end
-        if g4 then addToCanvas(canvas, g4, rx + math.floor(26 * u), guideY + math.floor(68 * u)) end
-        if g5 then addToCanvas(canvas, g5, rx + math.floor(26 * u), guideY + math.floor(90 * u)) end
-        if g6 then addToCanvas(canvas, g6, rx + math.floor(26 * u), guideY + math.floor(112 * u)) end
-        if g7 then addToCanvas(canvas, g7, rx + math.floor(26 * u), guideY + math.floor(134 * u)) end
+        if g2 then addToCanvas(canvas, g2, rx + math.floor(26 * u), guideY + math.floor(26 * u)) end
+        if g3 then addToCanvas(canvas, g3, rx + math.floor(26 * u), guideY + math.floor(50 * u)) end
+        if g4 then addToCanvas(canvas, g4, rx + math.floor(26 * u), guideY + math.floor(74 * u)) end
     end
 
     if selIdx < 1 then selIdx = 1 end
     if selIdx > #buttons then selIdx = math.max(1, #buttons) end
     for i, b in ipairs(buttons) do
-        styleButton(b.btn, i == selIdx, b.enabled, b.tb, b.bgImg)
+        styleButton(b.btn, i == selIdx, b.enabled, b.tb, b.bgImg, b.pinnedActive)
     end
     -- Apply GameAndUIEx focus AFTER drawInputBox() created activeTextBox so EditableTextBox gets direct focus!
     lockMenuInput(true)
@@ -1046,16 +1287,15 @@ local function rebuildScreen(netState, prof, gs)
         pcall(function() activeTextBox:SetKeyboardFocus() end)
     end
     diagStats.buildOk = diagStats.buildOk + 1
-    ipc.log(string.format("Built UI screen=%s buttons=%d viewport=%.0fx%.0f", tostring(screen), #buttons, vw, vh))
+    ipc.log(string.format("Built UI screen=%s tab=%d buttons=%d viewport=%.0fx%.0f", tostring(screen), cfgTab, #buttons, vw, vh))
     return true
 end
 
--- Spinning 3D preview beside the Character screen!
+-- Spinning 3D preview beside the Profile screen!
 local function tickCharPreview(prof)
     local wantChar = nil
-    if menuOpen and screen == "CHAR" then
-        local b = buttons[selIdx]
-        if b and b.act == "PICK_CHAR" then wantChar = b.arg else wantChar = prof.charId end
+    if menuOpen and screen == "PROFILE" then
+        wantChar = prof.charId or 0
     end
 
     if wantChar == nil then
@@ -1247,36 +1487,48 @@ function M.tickHudAndTags(netState, markers, prof, gs)
             local barColor = { R = 1.0, G = 1.0, B = 1.0, A = 0.90 }
             if netState.status == "CONNECTING" then
                 barStr = "BODKA ONLINE  |  جاري الاتصال بسحابة Edge...  |  M / F8 القائمة"
-            elseif gs.mode == "PVP" or gs.mode == "HIDE" then
+            elseif gs.mode == "PVP" or gs.mode == "HIDE" or gs.mode == "TURBO" then
+                local cfg = gs.cfg or {}
                 local remSec = math.max(0, math.floor((gs.roundEndsAt or 0) - now))
                 local mm, ss = math.floor(remSec / 60), remSec % 60
-                local tStr = (gs.roundEndsAt and gs.roundEndsAt > 0) and string.format("%02d:%02d", mm, ss) or "--:--"
+                local tStr = (cfg.roundMin == 0) and "مفتوح" or ((gs.roundEndsAt and gs.roundEndsAt > 0) and string.format("%02d:%02d", mm, ss) or "--:--")
                 local hideRem = math.max(0, math.floor((gs.hideEndsAt or 0) - now))
+                local abOn = (cfg.abilities ~= false)
+                local modeTag = (gs.mode == "TURBO") and "توربو | " or ""
                 if gs.mode == "HIDE" and hideRem > 0 then
                     barStr = gs.isPvpNeighbor
-                        and string.format("👻 الغميضة — انتظر %d ثانية لين يتخبون المتسللين!", hideRem)
-                        or  string.format("👻 الغميضة — تخبّى بسرعة! باقي %d ثانية قبل يطلع الجار!", hideRem)
+                        and string.format("الغميضة — انتظر %d ثانية لين يتخبون المتسللين!", hideRem)
+                        or  string.format("الغميضة — تخبّى بسرعة! باقي %d ثانية قبل يطلع الجار!", hideRem)
                     barColor = { R = 0.25, G = 0.12, B = 0.45, A = 0.94 }
                 elseif gs.isPvpNeighbor then
                     local vCd = math.max(0, math.ceil((gs.senseCdUntil or 0) - now))
                     local xCd = math.max(0, math.ceil((gs.rageCdUntil or 0) - now))
-                    barStr = string.format("🔴 الجار | ⏱ %s | صيدات: %d | V حس(%s) · X غضب(%s) | M القائمة",
-                        tStr, gs.catchScore or 0, vCd > 0 and (vCd .. "s") or "جاهز", xCd > 0 and (xCd .. "s") or "جاهز")
+                    local abPart = abOn and string.format(" | V حس(%s) · X غضب(%s)", vCd > 0 and (vCd .. "s") or "جاهز", xCd > 0 and (xCd .. "s") or "جاهز") or ""
+                    barStr = string.format("%sالجار | %s | صيدات: %d%s | M القائمة", modeTag, tStr, gs.catchScore or 0, abPart)
                     barColor = (gs.rageActiveUntil and now < gs.rageActiveUntil)
                         and { R = 0.80, G = 0.05, B = 0.05, A = 0.96 }
                         or  { R = 0.55, G = 0.08, B = 0.08, A = 0.92 }
                 elseif gs.distToThreat and gs.distToThreat <= 12.0 then
-                    barStr = string.format("⚠️ الجار الحقيقي (%s) قريب منك (%dm) — اهرب!! | ⏱ %s",
+                    barStr = string.format("تنبيه: الجار الحقيقي (%s) قريب منك (%dm) — اهرب! | %s",
                         gs.neighborName or "الجار", math.floor(gs.distToThreat + 0.5), tStr)
                     barColor = { R = 0.72, G = 0.06, B = 0.06, A = 0.95 }
                 else
                     local vCd = math.max(0, math.ceil((gs.lureCdUntil or 0) - now))
-                    barStr = string.format("🟢 متسلل | ⏱ %s | الجار: %s | صيدات: %d | V تشتيت(%s) · G غرض · H نداء",
-                        tStr, gs.neighborName or "الجار", gs.catchScore or 0, vCd > 0 and (vCd .. "s") or "جاهز")
+                    local abPart = abOn and string.format(" | V تشتيت(%s)", vCd > 0 and (vCd .. "s") or "جاهز") or ""
+                    barStr = string.format("%sمتسلل | %s | الجار: %s | صيدات: %d%s · G غرض · H نداء",
+                        modeTag, tStr, gs.neighborName or "الجار", gs.catchScore or 0, abPart)
                 end
             else
-                if gs.distToAiNeighbor and gs.distToAiNeighbor <= 11.0 then
-                    barStr = string.format("⚠️ الجار AI قريب منك (%dm)! | F5 تشتيت · G أعطِ غرض · H نداء",
+                local cfg = gs.cfg or {}
+                if cfg.aiMode == "OFF" then
+                    barStr = string.format(
+                        "BODKA استكشاف حر | %s | لاعبين: %d | %dms | M القائمة · G غرض · F6 نقل",
+                        netState.inviteCode ~= "" and netState.inviteCode or "LIVE",
+                        #peers + 1,
+                        netState.ping or 18
+                    )
+                elseif gs.distToAiNeighbor and gs.distToAiNeighbor <= 11.0 then
+                    barStr = string.format("تنبيه: الجار AI قريب منك (%dm)! | F5 تشتيت · G أعطِ غرض · H نداء",
                         math.floor(gs.distToAiNeighbor + 0.5))
                     barColor = { R = 0.65, G = 0.14, B = 0.05, A = 0.94 }
                 else
@@ -1495,7 +1747,13 @@ function M.tickMenu(netState, prof, callbacks, gs)
             screen = "HOME"; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "GO_LOBBY" then
             screen = "LOBBY"; selIdx = 1; drawnSig = ""
+        elseif act == "OPEN_PROFILE" then
+            screen = "PROFILE"; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "OPEN_NAME" then
+            nameReturnScreen = "HOME"
+            screen = "NAME"; typedText = prof.name or ""; selIdx = 1; noteText = ""; drawnSig = ""
+        elseif act == "OPEN_NAME_FROM_PROFILE" then
+            nameReturnScreen = "PROFILE"
             screen = "NAME"; typedText = prof.name or ""; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "SAVE_NAME" then
             if isObj(activeTextBox) then
@@ -1505,24 +1763,58 @@ function M.tickMenu(netState, prof, callbacks, gs)
             if clean ~= "" then
                 prof.name = clean
                 ipc.saveProfile(prof)
-                M.setNote("تم حفظ اسمك: " .. clean, true)
-                screen = "HOME"; selIdx = 1; drawnSig = ""
+                M.setNote("تم حفظ اسمك: " .. clean .. " ✓", true)
+                screen = (nameReturnScreen == "PROFILE") and "PROFILE" or "HOME"
+                selIdx = 1; drawnSig = ""
             else
                 M.setNote("اكتب اسمك داخل المربع أولاً!", false)
             end
         elseif act == "TEST_HORN" then
             if callbacks and callbacks.onPlayHorn then callbacks.onPlayHorn() end
-            M.setNote("طوووووووط! 🔊 تم اختبار الصوت ✓", true)
+            M.setNote("طوووووووط! تم اختبار الصوت ✓", true)
         elseif act == "JOIN_PUBLIC" then
             if (prof.name or "") == "" then prof.name = "Player"; ipc.saveProfile(prof) end
+            if callbacks and callbacks.onJoinPublic then callbacks.onJoinPublic() end
             ipc.joinPublic(prof.name, prof.oid)
             M.setNote("جاري الدخول لسيرفر BODKA العام...", true)
             screen = "LOBBY"; selIdx = 1; drawnSig = ""
-        elseif act == "HOST_ROOM" then
+        elseif act == "OPEN_CREATE_ROOM" then
+            cfgCreateMode = true
+            cfgTab = 1
+            screen = "ROOM_CFG"; selIdx = 4; noteText = ""; drawnSig = ""
+        elseif act == "OPEN_ROOM_CFG" then
+            cfgCreateMode = false
+            cfgTab = 1
+            screen = "ROOM_CFG"; selIdx = 4; noteText = ""; drawnSig = ""
+        elseif act == "CFG_TAB" then
+            cfgTab = arg or 1
+            selIdx = cfgTab
+            drawnSig = ""
+        elseif act == "CFG_OPT" then
+            local keyName = (type(arg) == "table") and arg.key or arg
+            local dir     = (type(arg) == "table") and (arg.dir or 1) or 1
+            if callbacks and callbacks.onCfgOption then
+                callbacks.onCfgOption(keyName, dir, not cfgCreateMode)
+            end
+            drawnSig = ""
+        elseif act == "CREATE_CUSTOM_ROOM" then
             if (prof.name or "") == "" then prof.name = "Player"; ipc.saveProfile(prof) end
-            ipc.host(prof.name, prof.oid)
-            M.setNote("جاري إنشاء غرفة سحابية ونسخ الكود...", true)
+            if callbacks and callbacks.onCreateCustomRoom then
+                callbacks.onCreateCustomRoom()
+            else
+                ipc.host(prof.name, prof.oid)
+            end
+            cfgCreateMode = false
+            M.setNote("جاري إنشاء غرفتك الخاصة بإعداداتك المتقدمة...", true)
             screen = "LOBBY"; selIdx = 1; drawnSig = ""
+        elseif act == "SAVE_ROOM_CFG" then
+            if callbacks and callbacks.onSaveRoomConfig then callbacks.onSaveRoomConfig() end
+            M.setNote("تم حفظ ومزامنة إعدادات الغرفة للجميع ✓", true)
+            screen = "LOBBY"; selIdx = 1; drawnSig = ""
+        elseif act == "LOBBY_CYCLE_MODE" then
+            local dir = tonumber(arg) or 1
+            if callbacks and callbacks.onCfgOption then callbacks.onCfgOption("mode", dir, true) end
+            drawnSig = ""
         elseif act == "OPEN_JOIN" then
             screen = "JOIN"; typedText = ""; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "DO_JOIN" then
@@ -1538,13 +1830,9 @@ function M.tickMenu(netState, prof, callbacks, gs)
             ipc.join(codeClean, prof.name, prof.oid)
             M.setNote("جاري البحث عن الغرفة " .. codeClean .. "...", true)
             drawnSig = ""
-        elseif act == "OPEN_STAGE" then
-            screen = "STAGE"; selIdx = selectedStageIdx; drawnSig = ""
-        elseif act == "PICK_STAGE" then
-            selectedStageIdx = arg or 1
-            screen = "LOBBY"; selIdx = 1; drawnSig = ""
         elseif act == "START_ACT" then
-            local stg = puppet.STAGES[selectedStageIdx] or puppet.STAGES[1]
+            local sIdx = (gs.cfg and gs.cfg.stageIdx) or 1
+            local stg = puppet.STAGES[sIdx] or puppet.STAGES[1]
             if callbacks and callbacks.onStartAct then
                 M.close()
                 callbacks.onStartAct(stg.map, stg.nameAr)
@@ -1554,30 +1842,18 @@ function M.tickMenu(netState, prof, callbacks, gs)
                 M.toast("جاري تحميل " .. stg.nameAr .. "...", 4.0)
                 if callbacks and callbacks.onOpenStage then callbacks.onOpenStage(stg.map) end
             end
-        elseif act == "TOGGLE_MODE" then
-            if callbacks and callbacks.onToggleMode then callbacks.onToggleMode() end
-            drawnSig = ""
-        elseif act == "CYCLE_NEIGHBOR" then
-            if callbacks and callbacks.onCycleNeighbor then callbacks.onCycleNeighbor() end
-            drawnSig = ""
         elseif act == "START_PVP_ROUND" then
             M.close()
             if callbacks and callbacks.onStartPvpRound then callbacks.onStartPvpRound() end
-        elseif act == "TOGGLE_PVP_RADAR" then
-            if callbacks and callbacks.onTogglePvpRadar then callbacks.onTogglePvpRadar() end
-            drawnSig = ""
         elseif act == "GIVE_ITEM" then
             M.close()
             if callbacks and callbacks.onGiveItem then callbacks.onGiveItem() end
-        elseif act == "OPEN_CHAR" then
-            screen = "CHAR"; selIdx = (prof.charId or 0) + 1; drawnSig = ""
-        elseif act == "PICK_CHAR" then
-            prof.charId = arg or 0
+        elseif act == "CYCLE_CHAR" then
+            local dir = tonumber(arg) or 1
+            prof.charId = ((prof.charId or 0) + dir) % puppet.CHAR_COUNT
             ipc.saveProfile(prof)
-            M.setNote("تم اختيار: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), true)
-            local st = netState and netState.status or "IDLE"
-            screen = (st == "IN" or st == "CONNECTING") and "LOBBY" or "HOME"
-            selIdx = 1; drawnSig = ""
+            M.setNote("الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي") .. " ✓", true)
+            drawnSig = ""
         elseif act == "COPY_CODE" then
             if netState and netState.inviteCode ~= "" then
                 ipc.clipSet(netState.inviteCode)
@@ -1587,9 +1863,6 @@ function M.tickMenu(netState, prof, callbacks, gs)
             prof.showThroughWalls = not prof.showThroughWalls
             ipc.saveProfile(prof)
             drawnSig = ""
-        elseif act == "TP_FRIEND" then
-            M.close()
-            if callbacks and callbacks.onTeleportFriend then callbacks.onTeleportFriend() end
         elseif act == "CHECK_UPDATE" then
             ipc.checkUpdate()
             M.setNote("جاري فحص التحديثات من سيرفر BODKA...", true)
@@ -1645,13 +1918,39 @@ function M.tickMenu(netState, prof, callbacks, gs)
                     local nxt = ((selIdx - 1 + step) % #buttons) + 1
                     if buttons[nxt].enabled then selIdx = nxt; break end
                 end
+            elseif (tok == "LEFT" or tok == "RIGHT") and #buttons > 0 then
+                local dir = (tok == "RIGHT") and 1 or -1
+                local b = buttons[selIdx]
+                if b and b.enabled then
+                    if b.act == "CFG_OPT" then
+                        doAction("CFG_OPT", { key = b.arg, dir = dir })
+                    elseif b.act == "CFG_TAB" then
+                        local nxtTab = ((cfgTab - 1 + dir) % 3) + 1
+                        doAction("CFG_TAB", nxtTab)
+                    elseif b.act == "CYCLE_CHAR" then
+                        doAction("CYCLE_CHAR", dir)
+                    elseif b.act == "LOBBY_CYCLE_MODE" then
+                        doAction("LOBBY_CYCLE_MODE", dir)
+                    elseif screen == "ROOM_CFG" and (b.act == "CREATE_CUSTOM_ROOM" or b.act == "SAVE_ROOM_CFG") and selIdx < #buttons then
+                        selIdx = selIdx + 1
+                    elseif screen == "ROOM_CFG" and (b.act == "GO_HOME" or b.act == "GO_LOBBY") and selIdx > 1 then
+                        selIdx = selIdx - 1
+                    elseif screen == "ROOM_CFG" then
+                        local nxtTab = ((cfgTab - 1 + dir) % 3) + 1
+                        doAction("CFG_TAB", nxtTab)
+                    end
+                end
             elseif tok == "ENTER" then
                 local b = buttons[selIdx]
                 if b and b.enabled then doAction(b.act, b.arg) end
             elseif tok == "BACK" then
-                if screen == "NAME" or screen == "JOIN" then doAction("GO_HOME")
-                elseif screen == "STAGE" then doAction("GO_LOBBY")
-                elseif screen == "CHAR" then
+                if screen == "NAME" then
+                    doAction(nameReturnScreen == "PROFILE" and "OPEN_PROFILE" or "GO_HOME")
+                elseif screen == "JOIN" then
+                    doAction("GO_HOME")
+                elseif screen == "ROOM_CFG" then
+                    doAction(cfgCreateMode and "GO_HOME" or "GO_LOBBY")
+                elseif screen == "PROFILE" then
                     local st = netState and netState.status or "IDLE"
                     doAction((st == "IN" or st == "CONNECTING") and "GO_LOBBY" or "GO_HOME")
                 else
@@ -1706,7 +2005,7 @@ function M.tickMenu(netState, prof, callbacks, gs)
         return
     end
 
-    -- Rebuild UMG screen only when state/text/roster changed
+    -- Rebuild UMG screen only when state/text/roster/cfg changed
     local vw, vh = getViewportScaledSize()
     local peerSig = ""
     if netState and netState.peers then
@@ -1714,13 +2013,23 @@ function M.tickMenu(netState, prof, callbacks, gs)
             peerSig = peerSig .. p.id .. p.name .. tostring(p.charId) .. tostring(p.mapName) .. tostring(math.floor((p.ping or 0) / 5))
         end
     end
+    local c = gs.cfg or {}
+    local cfgSig = table.concat({
+        tostring(cfgTab), tostring(cfgCreateMode),
+        tostring(c.mode or ""), tostring(c.stageIdx or 1), tostring(c.neighborPick or ""),
+        tostring(c.roundMin or 3), tostring(c.hideSec or 25), tostring(c.autoSwap),
+        tostring(c.playerSpd or 395), tostring(c.neighborSpd or 485), tostring(c.jumpMult or 1.0),
+        tostring(c.catchDist or 165), tostring(c.abilities), tostring(c.trade),
+        tostring(c.aiMode or "SMART"), tostring(c.radar or "SMART"),
+        tostring(c.graceSec or 5), tostring(c.syncLevel or "FULL"), tostring(c.tpPolicy or "COOP"),
+    }, ":")
     local sig = table.concat({
         screen,
         (activeTextBox ~= nil) and "" or typedText,
         noteText,
         tostring(noteOk),
-        tostring(selectedStageIdx),
         tostring(prof.charId),
+        tostring(prof.name),
         tostring(prof.showThroughWalls),
         netState and netState.status or "",
         netState and tostring(netState.isHost) or "",
@@ -1736,9 +2045,9 @@ function M.tickMenu(netState, prof, callbacks, gs)
         tostring(gs.neighborName or ""),
         tostring(gs.roundNum or 1),
         tostring(gs.catchScore or 0),
-        tostring(gs.pvpRadar == true),
         tostring(gs.inAct == true),
         tostring(gs.isAuthority == true),
+        cfgSig,
     }, "|")
 
     if sig ~= drawnSig or not isOverlayAlive(menuOv) then
@@ -1772,11 +2081,11 @@ function M.tickMenu(netState, prof, callbacks, gs)
     if lastStyledSel ~= selIdx then
         lastStyledSel = selIdx
         for i, b in ipairs(buttons) do
-            styleButton(b.btn, i == selIdx, b.enabled, b.tb, b.bgImg)
+            styleButton(b.btn, i == selIdx, b.enabled, b.tb, b.bgImg, b.pinnedActive)
         end
     end
 
-    -- Live 3D spinning character preview beside the Character screen
+    -- Live 3D spinning character preview beside the Profile screen
     tickCharPreview(prof)
 end
 

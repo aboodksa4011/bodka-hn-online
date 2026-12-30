@@ -1137,7 +1137,7 @@ local function rebuildScreen(netState, prof, gs)
         addRow(y0 + 0 * tGap, "🛟  فك التعلّق الآن  (Unstuck — F2)", "DO_UNSTUCK", nil, true)
         addRow(y0 + 1 * tGap, "🔑  إنقاذ المفاتيح والأغراض الساقطة تحت الأرض", "DO_RESCUE_ITEMS", nil, true)
         addRow(y0 + 2 * tGap, "🔄  إعادة الجار لبيته وإصلاح مساره", "DO_RESET_NGH", nil, true)
-        addRow(y0 + 3 * tGap, "☁️  تصفير حالة العالم بالسيرفر  (Reset World)", "DO_RESET_WORLD", nil, true)
+        addRow(y0 + 3 * tGap, "🔄  إعادة اللعبة من الصفر ومسح كل شي  (Fresh Reset)", "DO_RESET_WORLD", nil, true)
         addRow(y0 + 4 * tGap, "🔍  فحص التحديثات التلقائية  (v" .. ipc.MOD_VERSION .. ")", "CHECK_UPDATE", nil, true)
         addRow(y0 + 5 * tGap, "◀  رجوع", connected and "GO_LOBBY" or "GO_HOME", nil, true)
         drawNote(y0 + 6 * tGap + math.floor(6 * u))
@@ -1345,11 +1345,11 @@ local function rebuildScreen(netState, prof, gs)
         local isPvp = (cfg.mode == "PVP" or cfg.mode == "HIDE" or cfg.mode == "TURBO")
         local inAct = (gs.inAct == true)
 
-        local fy = math.floor(50 * u)
-        local lobRowH = math.floor(39 * u)
-        local lobGap  = math.floor(44 * u)
-        local y0 = fy + math.floor(144 * u)
-        local frameH = (y0 - fy) + 8 * lobGap + math.floor(50 * u)
+        local fy = math.floor(42 * u)
+        local lobRowH = math.floor(36 * u)
+        local lobGap  = math.floor(41 * u)
+        local y0 = fy + math.floor(140 * u)
+        local frameH = (y0 - fy) + 9 * lobGap + math.floor(48 * u)
         local isPubRoom = (cfg.roomVisibility == "PUBLIC") or (netState and netState.roomId == ipc.OFFICIAL_ROOM_ID)
         drawFrame(fy, frameH, "لوبي " .. modeShort(cfg.mode) .. "  |  " .. (isPubRoom and "🌐 عامة" or "🔒 خاصة"))
 
@@ -1393,21 +1393,22 @@ local function rebuildScreen(netState, prof, gs)
             startAct = "START_ACT"
         end
 
-        -- Clean 8 single-purpose Lobby buttons (zero miswired actions!)
+        -- Clean 9 single-purpose Lobby buttons (includes 1-click Full Fresh Restart!)
         local isOpenEd = (prof.unlockHidden ~= false)
         local canEditVis = (st == "IN") and (netState and netState.roomId ~= ipc.OFFICIAL_ROOM_ID) and (isHost or gs.isAuthority)
         addLobRow(0, startLbl, startAct, nil, st == "IN")
-        addLobRow(1, "🗺️  تغيير المرحلة (" .. (isOpenEd and "15 ماب: " or "القصة: ") .. stg.nameEn .. ")", "OPEN_STAGES", nil, true)
-        addLobRow(2, "الطور السريع:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "LOBBY_CYCLE_MODE", 1, true)
-        addLobRow(3, "نوع الغرفة:  ◀  " .. (isPubRoom and "🌐 عامة للكل" or "🔒 خاصة بكود") .. "  ▶", "LOBBY_TOGGLE_VIS", 1, canEditVis)
-        addLobRow(4, "⚙️  إعدادات الغرفة المتقدمة  (3 أقسام)", "OPEN_ROOM_CFG", nil, true)
-        addLobRow(5, "📋  نسخ كود الغرفة  (" .. invCode .. ")", "COPY_CODE", nil, invCode ~= ".....")
-        addLobRow(6, "🛡️  مركز إصلاح BODKA  ·  👤 " .. (charObj and charObj.nameEn or "NICKY"), "OPEN_TOOLS", nil, true)
-        addLobRow(7, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
+        addLobRow(1, "🔄  إعادة اللعبة من الصفر  (مسح كل شي للجميع)", "FRESH_RESTART_ACT", nil, st == "IN")
+        addLobRow(2, "🗺️  تغيير المرحلة (" .. (isOpenEd and "15 ماب: " or "القصة: ") .. stg.nameEn .. ")", "OPEN_STAGES", nil, true)
+        addLobRow(3, "الطور السريع:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "LOBBY_CYCLE_MODE", 1, true)
+        addLobRow(4, "نوع الغرفة:  ◀  " .. (isPubRoom and "🌐 عامة للكل" or "🔒 خاصة بكود") .. "  ▶", "LOBBY_TOGGLE_VIS", 1, canEditVis)
+        addLobRow(5, "⚙️  إعدادات الغرفة المتقدمة  (3 أقسام)", "OPEN_ROOM_CFG", nil, true)
+        addLobRow(6, "📋  نسخ كود الغرفة  (" .. invCode .. ")", "COPY_CODE", nil, invCode ~= ".....")
+        addLobRow(7, "🛡️  مركز إصلاح BODKA  ·  👤 " .. (charObj and charObj.nameEn or "NICKY"), "OPEN_TOOLS", nil, true)
+        addLobRow(8, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
 
         local escHint = makeText(tree, "ESC للعب  ·  F2 فك التعلّق  ·  G إهداء غرض  ·  H نداء سريع", math.floor(14 * u), GREY)
-        if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 8 * lobGap + math.floor(2 * u)) end
-        drawNote(y0 + 8 * lobGap + math.floor(22 * u))
+        if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 9 * lobGap + math.floor(2 * u)) end
+        drawNote(y0 + 9 * lobGap + math.floor(22 * u))
 
         -- Clean 3-Section Right Card: Rules + Roster + Compact Shortcuts
         local rx, ry, rw, rh = rightCardRect(lobW, fy + math.floor(26 * u), math.floor(545 * u))
@@ -2112,6 +2113,13 @@ function M.tickMenu(netState, prof, callbacks, gs)
             else
                 ipc.sendEvent("STAGE:" .. stg.map)
                 M.toast("تم إرسال دعوة دخول " .. stg.nameAr .. " لأخوياك ✓", 3.5)
+            end
+        elseif act == "FRESH_RESTART_ACT" then
+            local sIdx = (gs.cfg and gs.cfg.stageIdx) or 1
+            local stg = puppet.STAGES[sIdx] or puppet.STAGES[1]
+            M.close()
+            if callbacks and callbacks.onFreshRestartAct then
+                callbacks.onFreshRestartAct(stg.map, stg.nameAr)
             end
         elseif act == "START_ACT" then
             local sIdx = (gs.cfg and gs.cfg.stageIdx) or 1

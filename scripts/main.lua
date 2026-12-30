@@ -132,6 +132,7 @@ local lastTuningStr      = ""
 local lastWhistleAt      = 0
 local lastTlogErrAt      = 0
 local lastTlogHbAt       = 0
+local pendingFreshRoomWipe = false
 
 local function deactivateHackMode()
     hackState.active       = false
@@ -150,6 +151,29 @@ local function deactivateHackMode()
     puppet.setHackFly(false, true)
     lastPhysSig = ""
     ui.closeHackMenu()
+end
+
+-- Complete Clean-Slate Fresh Stage Restart: wipes hack effects, puppets, local save & (optionally) Cloudflare room state!
+local function performFreshStageLaunch(mapName, broadcastFresh, clearPuppetsFn)
+    if not mapName or mapName == "" then return end
+    deactivateHackMode()
+    hackFreezeUntil = 0
+    caughtReleaseAt = 0
+    pvpGraceUntil = 0
+    gameState.roundEndsAt = 0
+    gameState.hideEndsAt = 0
+    autoNextRoundAt = 0
+    roundWinAnnounced = false
+    hideFrozenApplied = false
+    peerHeldItems = {}
+    puppet.setLocalFrozen(false)
+    levelTransitionUntil = os.clock() + 4.8
+    if broadcastFresh then
+        ipc.sendEvent("FRESH_STAGE:" .. mapName)
+    end
+    ui.onWorldChanged()
+    if clearPuppetsFn then clearPuppetsFn() end
+    puppet.openStageFresh(mapName)
 end
 
 local function isPvpLike()
@@ -622,14 +646,20 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     local msg = payload:sub(11)
                     if msg ~= "" then ui.toast("⚡ " .. msg, 4.5) end
 
+                elseif payload:sub(1, 12) == "FRESH_STAGE:" then
+                    local mapName = payload:sub(13):gsub("^%s+", ""):gsub("%s+$", "")
+                    if mapName ~= "" then
+                        if isPvpLike() then pvpNeedSpawnSetup = true end
+                        ipc.log("Received FRESH_STAGE -> full clean wipe & reload: " .. mapName)
+                        ui.toast("🔄 تم تصفير اللعبة وبدء المرحلة من الصفر للجميع ✓", 4.0)
+                        performFreshStageLaunch(mapName, false, clearAllPuppets)
+                    end
+
                 elseif payload:sub(1, 6) == "STAGE:" then
                     local mapName = payload:sub(7)
                     if mapName ~= "" and (curWorld == "" or not mapName:find(curWorld, 1, true)) then
                         if isPvpLike() then pvpNeedSpawnSetup = true end
-                        levelTransitionUntil = now + 4.5
-                        ui.onWorldChanged()
-                        clearAllPuppets()
-                        puppet.openStage(mapName)
+                        performFreshStageLaunch(mapName, false, clearAllPuppets)
                     end
 
                 elseif payload == "REQ_SYNC" then
@@ -1158,22 +1188,25 @@ local function tickGameThread()
 
     local cfg = gameState.cfg
 
-    -- Auto-broadcast custom room configuration & visibility the instant our hosted room connects!
+    -- Auto-broadcast custom room configuration, fresh wipe & visibility the instant our hosted room connects!
     if pendingCfgBroadcast and inRoom and net.status == "IN" then
         pendingCfgBroadcast = false
+        if pendingFreshRoomWipe then
+            ipc.sendEvent("RESET_WORLD")
+        end
         broadcastRoomConfig()
         local stg0 = puppet.STAGES[cfg.stageIdx or 1] or puppet.STAGES[1]
         ipc.sendEvent(string.format("ROOM_VIS:%s:%s:%s", tostring(cfg.roomVisibility or "PRIVATE"), tostring(cfg.mode or "COOP"), tostring(stg0.short or "Act1")))
-        ipc.log("Broadcasted initial Room Config & Visibility (" .. tostring(cfg.roomVisibility) .. ") to " .. tostring(net.inviteCode))
+        ipc.log("Broadcasted initial Fresh Room Config & Visibility (" .. tostring(cfg.roomVisibility) .. ") to " .. tostring(net.inviteCode))
     end
 
     -- Live 20s health telemetry heartbeat to Cloudflare RoomShard (enables real-time monitoring & live hotfixes!)
     if inRoom and (now - lastTlogHbAt) >= 20.0 then
         lastTlogHbAt = now
         local ds = puppet.getDiagStats and puppet.getDiagStats() or {}
-        sendTelemetry("HB", string.format("v=%s w=%s auth=%d peers=%d ngh=%d,%d,spd=%d,st=%d,stk=%d,nav=%d err=%s",
+        sendTelemetry("HB", string.format("v=%s w=%s auth=%d peers=%d ngh=%d,%d,spd=%d,st=%d,stk=%d,nav=%d,nat=%d err=%s",
             liveLoadedVersion, curWorld, gameState.isAuthority and 1 or 0, #peersInSameMap,
-            ds.nghX or 0, ds.nghY or 0, ds.nghSpd or 0, ds.nghSt or 0, ds.stuck or 0, ds.navOk or 0,
+            ds.nghX or 0, ds.nghY or 0, ds.nghSpd or 0, ds.nghSt or 0, ds.stuck or 0, ds.navOk or 0, ds.natAct or 0,
             lastLuaErr ~= "" and lastLuaErr:sub(1, 50) or "none"))
     end
 
@@ -1424,7 +1457,12 @@ local function tickGameThread()
             end
         end,
         onCreateCustomRoom = function()
+            deactivateHackMode()
+            peerHeldItems = {}
+            gameState.roundNum = 1
+            gameState.catchScore = 0
             pendingCfgBroadcast = true
+            pendingFreshRoomWipe = true
             ipc.host(prof.name, prof.oid)
         end,
         onJoinPublic = function()
@@ -1468,27 +1506,36 @@ local function tickGameThread()
             ui.toast("تم استدعاء أخوياك إلى " .. tostring(nameAr or mapName) .. " ومزامنة العالم ✓", 4.0)
         end,
         onStartAct = function(mapName, nameAr)
-            levelTransitionUntil = os.clock() + 4.5
             if isPvpLike() then
                 local roster = buildRoster()
                 selectRoundNeighbor(roster, false)
                 pvpNeedSpawnSetup = true
             end
-            broadcastRoomConfig()
-            ipc.sendEvent("STAGE:" .. mapName)
-            ui.onWorldChanged()
-            clearAllPuppets()
-            puppet.openStage(mapName)
+            local doFreshRoomBroadcast = inRoom and (pendingFreshRoomWipe or (net and net.isHost))
+            pendingFreshRoomWipe = false
+            if inRoom then broadcastRoomConfig() end
+            performFreshStageLaunch(mapName, doFreshRoomBroadcast, clearAllPuppets)
+        end,
+        onFreshRestartAct = function(mapName, nameAr)
+            local targetMap = mapName
+            if not targetMap or targetMap == "" then
+                local stg = puppet.STAGES[(gameState.cfg and gameState.cfg.stageIdx) or 1] or puppet.STAGES[1]
+                targetMap = stg.map
+            end
+            if isPvpLike() then
+                local roster = buildRoster()
+                selectRoundNeighbor(roster, false)
+                pvpNeedSpawnSetup = true
+            end
+            pendingFreshRoomWipe = false
+            if inRoom then broadcastRoomConfig() end
+            performFreshStageLaunch(targetMap, inRoom, clearAllPuppets)
         end,
         onOpenStage = function(mapName)
-            levelTransitionUntil = os.clock() + 4.5
-            ui.onWorldChanged()
-            clearAllPuppets()
-            puppet.openStage(mapName)
+            performFreshStageLaunch(mapName, false, clearAllPuppets)
         end,
         onSelectStagePlay = function(stageId, mapName, nameAr)
             gameState.cfg.stageIdx = stageId or 1
-            levelTransitionUntil = os.clock() + 4.5
             if inRoom then
                 if isPvpLike() then
                     local roster = buildRoster()
@@ -1496,11 +1543,10 @@ local function tickGameThread()
                     pvpNeedSpawnSetup = true
                 end
                 broadcastRoomConfig()
-                ipc.sendEvent("STAGE:" .. mapName)
             end
-            ui.onWorldChanged()
-            clearAllPuppets()
-            puppet.openStage(mapName)
+            local doFreshBcast = inRoom and ((net and net.isHost) or gameState.isAuthority)
+            pendingFreshRoomWipe = false
+            performFreshStageLaunch(mapName, doFreshBcast, clearAllPuppets)
         end,
         onToggleEdition = function(isUnlocked)
             if (not isUnlocked) and (gameState.cfg.stageIdx or 1) > 5 then
@@ -1528,12 +1574,10 @@ local function tickGameThread()
             end
         end,
         onResetServerWorld = function()
-            if inRoom then
-                ipc.sendEvent("RESET_WORLD")
-                ui.setNote("☁️ تم إرسال أمر تصفير عالم السيرفر بنجاح ✓", true)
-            else
-                ui.setNote("ادخل غرفة أونلاين أولاً لتصفير عالم السيرفر.", false)
-            end
+            local stg = puppet.STAGES[(gameState.cfg and gameState.cfg.stageIdx) or 1] or puppet.STAGES[1]
+            pendingFreshRoomWipe = false
+            if inRoom then broadcastRoomConfig() end
+            performFreshStageLaunch(stg.map, inRoom, clearAllPuppets)
         end,
         onGiveItem = function()
             if not gameState.cfg.trade then

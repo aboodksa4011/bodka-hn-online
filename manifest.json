@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "3.2.0",
-    "notes":  "v3.2.0 Rock-Solid Final: Fix Chunk-1 UWorld/Reload Flip-Flop \u0026 w=0_pc=1, Zero GC Dangling Asset Pointers (Fixes VCRUNTIME140 memcpy Crash), Smart Summon-Without-Self-Reload in Lobby"
+    "version":  "3.3.0",
+    "notes":  "Fix UE4SS UObject::GetWorld 0x4bddae crash on Act1/OpenLevel transition + clean UMG teardown"
 }

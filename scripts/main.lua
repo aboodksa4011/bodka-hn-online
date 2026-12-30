@@ -409,8 +409,8 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     if mapName ~= "" and (curWorld == "" or not mapName:find(curWorld, 1, true)) then
                         levelTransitionUntil = now + 3.5
                         if isPvpLike() then pvpNeedSpawnSetup = true end
-                        ui.close()
-                        ui.toast(sender .. " بدأ الأكت: " .. mapName .. " — جاري الانتقال...", 4.5)
+                        levelTransitionUntil = now + 4.5
+                        ui.onWorldChanged()
                         clearAllPuppets()
                         puppet.openStage(mapName)
                     end
@@ -1031,7 +1031,7 @@ local function tickGameThread()
             ui.toast("تم استدعاء أخوياك إلى " .. tostring(nameAr or mapName) .. " ومزامنة العالم ✓", 4.0)
         end,
         onStartAct = function(mapName, nameAr)
-            levelTransitionUntil = os.clock() + 3.5
+            levelTransitionUntil = os.clock() + 4.5
             if isPvpLike() then
                 local roster = buildRoster()
                 selectRoundNeighbor(roster, false)
@@ -1039,12 +1039,13 @@ local function tickGameThread()
             end
             broadcastRoomConfig()
             ipc.sendEvent("STAGE:" .. mapName)
-            ui.toast("جاري تحميل " .. tostring(nameAr or mapName) .. "...", 4.0)
+            ui.onWorldChanged()
             clearAllPuppets()
             puppet.openStage(mapName)
         end,
         onOpenStage = function(mapName)
-            levelTransitionUntil = os.clock() + 3.5
+            levelTransitionUntil = os.clock() + 4.5
+            ui.onWorldChanged()
             clearAllPuppets()
             puppet.openStage(mapName)
         end,

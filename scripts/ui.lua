@@ -1860,7 +1860,6 @@ function M.tickMenu(netState, prof, callbacks, gs)
             else
                 if netState and netState.isHost then ipc.sendEvent("STAGE:" .. stg.map) end
                 M.close()
-                M.toast("جاري تحميل " .. stg.nameAr .. "...", 4.0)
                 if callbacks and callbacks.onOpenStage then callbacks.onOpenStage(stg.map) end
             end
         elseif act == "START_PVP_ROUND" then
@@ -2138,7 +2137,7 @@ function M.tickMenu(netState, prof, callbacks, gs)
 end
 
 function M.onWorldChanged()
-    -- Close menu cleanly on map transitions so controls & mouse NEVER stick!
+    -- Close menu & detach live UMG overlays cleanly BEFORE OpenLevel so controls/mouse NEVER stick and GC NEVER hits stale widgets!
     menuOpen = false
     screen = "CLOSED"
     drawnSig = ""
@@ -2148,6 +2147,13 @@ function M.onWorldChanged()
     lobbyLastStatusStr = ""
     mouseHeldLatch = false
     hiddenNativeMenuAddr = 0
+    if isOverlayAlive(menuOv) then
+        pcall(function() menuOv.canvas:ClearChildren(); menuOv.widget:RemoveFromParent() end)
+    end
+    if isOverlayAlive(hudOv) then
+        pcall(function() hudOv.canvas:ClearChildren(); hudOv.widget:RemoveFromParent() end)
+    end
+    pcall(function() setMouseForMenu(false) end)
     menuOv = nil
     hudOv = nil
     hudBarText = nil

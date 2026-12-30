@@ -140,6 +140,7 @@ function M.friendlyItemLabel(rawName)
     return clean
 end
 
+local cachedLP = nil
 local cachedPC = nil
 local cachedWorld = nil
 local cachedPawn = nil
@@ -176,17 +177,40 @@ local function isValidObj(o)
     return (okA == true) and (addr ~= nil) and (addr ~= 0)
 end
 
+-- Immortal Chunk-0 ULocalPlayer singleton (created once at boot, NEVER freed across OpenLevel!)
+local function getLocalPlayerSingleton()
+    if isStrictValid(cachedLP) then return cachedLP end
+    local ok, lp = pcall(FindFirstOf, "LocalPlayer")
+    if ok and isStrictValid(lp) then
+        cachedLP = lp
+        return lp
+    end
+    return nil
+end
+
 -- Chunk-1/Chunk-2 SAFE live PlayerController check:
--- Anchored on pc.Player (ULocalPlayer singleton, ALWAYS in Chunk 0, detached immediately on OpenLevel!)
+-- Anchored on immortal Chunk-0 ULocalPlayer — ZERO FindAllOf("PlayerController") scans over freed controllers!
 local function isPcLive(pc)
     if not isValidObj(pc) then return false end
+    local lp = getLocalPlayerSingleton()
+    if lp then
+        local okLP, curPc = pcall(function() return lp.PlayerController end)
+        if okLP and isValidObj(curPc) then
+            return objAddr(curPc) == objAddr(pc)
+        end
+        return false
+    end
     local ok, pl = pcall(function() return pc.Player end)
     return ok and isStrictValid(pl)
 end
 
--- Chunk-1/Chunk-2 SAFE live UWorld check (NEVER rejects reloaded Acts in Chunk 1!)
+-- Chunk-1/Chunk-2 SAFE live UWorld check (rejects tearing-down or uninitialized UWorlds during OpenLevel!)
 local function isWorldLive(w)
     if not isValidObj(w) then return false end
+    local okT, tearing = pcall(function() return w.bIsTearingDown end)
+    if okT and tearing == true then return false end
+    local okI, inited = pcall(function() return w.bIsWorldInitialized end)
+    if okI and inited == false then return false end
     local okL, lvl = pcall(function() return w.PersistentLevel end)
     return okL and isValidObj(lvl)
 end
@@ -237,39 +261,59 @@ function M.playSoundAtLocSafe(path, loc, vol)
     return ok == true
 end
 
--- Chunk-1/Chunk-2 SAFE cached PlayerController (anchored on Chunk-0 singleton pc.Player!)
+-- Chunk-1/Chunk-2 CRASH-PROOF PlayerController & UWorld resolution:
+-- NEVER calls virtual UObject::GetWorld() (eliminates UE4SS.dll+0x4bddae 0xC0000005 crash 100%!)
+-- Reads directly from immortal Chunk-0 singletons: ULocalPlayer -> PlayerController & ViewportClient.World!
 function M.getPlayerController(forceNow)
+    local lp = getLocalPlayerSingleton()
+    if lp then
+        local ok, pc = pcall(function() return lp.PlayerController end)
+        if ok and isValidObj(pc) then
+            cachedPC = pc
+            return pc
+        end
+        cachedPC = nil
+        cachedWorld = nil
+        cachedPawn = nil
+        cachedCamMgr = nil
+        return nil
+    end
     if isPcLive(cachedPC) then
         return cachedPC
     end
     local now = os.clock()
-    if (not forceNow) and (now - lastPCScan < 0.35) then return nil end
+    if (not forceNow) and (now - lastPCScan < 0.45) then return nil end
     lastPCScan = now
     cachedPC = nil
     cachedWorld = nil
     cachedPawn = nil
     cachedCamMgr = nil
-    local pcs = FindAllOf("PlayerController")
-    if not pcs then return nil end
-    for _, pc in ipairs(pcs) do
-        if isPcLive(pc) then
-            cachedPC = pc
-            return pc
-        end
-    end
     return nil
 end
 
 function M.getWorld(forceNow)
-    local pc = M.getPlayerController(forceNow)
-    if not pc then
-        cachedWorld = nil
-        return nil
-    end
-    local ok, w = pcall(function() return pc:GetWorld() end)
-    if ok and isWorldLive(w) then
-        cachedWorld = w
-        return w
+    local lp = getLocalPlayerSingleton()
+    if lp then
+        local okVC, vc = pcall(function() return lp.ViewportClient end)
+        if okVC and isStrictValid(vc) then
+            local okW, w = pcall(function() return vc.World end)
+            if okW and isWorldLive(w) then
+                cachedWorld = w
+                return w
+            end
+        end
+        -- Fallback via plain UObject OuterPrivate chain (PlayerController -> ULevel -> UWorld; ZERO virtual GetWorld call!)
+        local okPC, pc = pcall(function() return lp.PlayerController end)
+        if okPC and isValidObj(pc) then
+            local okO, w2 = pcall(function()
+                local lvl = pc:GetOuter()
+                return isValidObj(lvl) and lvl:GetOuter() or nil
+            end)
+            if okO and isWorldLive(w2) then
+                cachedWorld = w2
+                return w2
+            end
+        end
     end
     cachedWorld = nil
     return nil

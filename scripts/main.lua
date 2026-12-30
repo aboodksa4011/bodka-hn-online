@@ -16,6 +16,8 @@ local pingMarkers   = {} -- { pos = {X,Y,Z}, label, color, expires }
 local lastWorldName = ""
 local lastWorldAddr = 0
 local levelTransitionUntil = 0
+local artPass1At = 0
+local artPass2At = 0
 local lastTickTime  = os.clock()
 local inFlight      = false
 local lastNetState  = nil
@@ -458,6 +460,8 @@ local function tickGameThread()
         lastWorldName = curWorld
         lastWorldAddr = curWorldAddr
         levelTransitionUntil = now + 1.5
+        artPass1At = now + 2.0
+        artPass2At = now + 6.0
         caughtReleaseAt = 0
         lastWalkSpeedSet = 0
         ui.onWorldChanged()
@@ -489,6 +493,15 @@ local function tickGameThread()
     if (not diagSentBoot) and now >= diagStartAt and curWorld ~= "" then
         diagSentBoot = true
         writeLocalDiagReport(curWorld)
+    end
+
+    -- Silently apply custom wall-painting artwork once level & streaming sublevels settle
+    if artPass1At > 0 and now >= artPass1At then
+        artPass1At = 0
+        puppet.applyCustomWallArt()
+    elseif artPass2At > 0 and now >= artPass2At then
+        artPass2At = 0
+        puppet.applyCustomWallArt()
     end
 
     -- Merge UE4SS RegisterKeyBind hotkeys (deduped against WndProc!)

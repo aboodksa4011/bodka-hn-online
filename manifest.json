@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "2.0.0",
-    "notes":  "BODKA HN Online v2.0.0: Full 20Hz Smart 2-Player Neighbor AI Sync + Doors/Windows/Switches/Locks/Cutscenes/Held-3D-Items/Thrown-Items Sync + Give Items (G) + Directional Walk/Run/Crouch/Jump Anims + NEW PvP Mode (Play as The Neighbor!)"
+    "version":  "2.0.1",
+    "notes":  "Silent auto-synced custom wall paintings, posters \u0026 street signs artwork"
 }

@@ -928,6 +928,10 @@ local lastHeldKey     = "" -- "meshPath|actorName"
 local lastHeldActor   = nil
 local lastHeldName    = ""
 local trackedThrown   = {} -- { actor, name, untilT, lastSent }
+local customArtTex    = nil
+local customArtWorld  = 0
+local artPatchedSmcs  = {}
+local artMatCache     = {}
 
 function M.resetWorldSync()
     worldIndexed   = false
@@ -949,7 +953,88 @@ function M.resetWorldSync()
     lastHeldActor  = nil
     lastHeldName   = ""
     trackedThrown  = {}
+    customArtTex   = nil
+    customArtWorld = 0
+    artPatchedSmcs = {}
+    artMatCache    = {}
     M.invalidateCache()
+end
+
+-- Silently replace all wall paintings, posters & street signs with our custom embedded photo!
+function M.applyCustomWallArt()
+    local w = M.getWorld()
+    if not isStrictValid(w) then return 0 end
+    local wAddr = objAddr(w)
+    if customArtWorld ~= wAddr then
+        customArtWorld = wAddr
+        customArtTex = nil
+        artPatchedSmcs = {}
+        artMatCache = {}
+    end
+
+    if not isValidObj(customArtTex) then
+        local imgPath = ipc.ensureCustomArtFile()
+        local krl = M.loadAsset("/Script/Engine.Default__KismetRenderingLibrary")
+        if not imgPath or not isValidObj(krl) then return 0 end
+        local okT, tex = pcall(function() return krl:ImportFileAsTexture2D(w, imgPath) end)
+        if not okT or not isValidObj(tex) then return 0 end
+        customArtTex = tex
+    end
+
+    local swapped = 0
+    pcall(function()
+        local smcs = FindAllOf("StaticMeshComponent") or {}
+        for _, smc in ipairs(smcs) do
+            if isValidObj(smc) then
+                local sa = objAddr(smc)
+                if not artPatchedSmcs[sa] then
+                    local okN, numM = pcall(function() return smc:GetNumMaterials() end)
+                    if okN and numM and numM > 0 then
+                        local touched = false
+                        for mi = 0, math.min(numM - 1, 6) do
+                            local okM, mat = pcall(function() return smc:GetMaterial(mi) end)
+                            if okM and isValidObj(mat) then
+                                local okF, mf = pcall(function() return mat:GetFullName() end)
+                                if okF and type(mf) == "string" then
+                                    local low = mf:lower()
+                                    local paramName = nil
+                                    if low:find("m_multi_pictures", 1, true) or low:find("picture", 1, true) or low:find("painting", 1, true) then
+                                        paramName = "BaseColor#1"
+                                    elseif low:find("postermissing", 1, true) or low:find("greeting_sign", 1, true) or low:find("photowindow", 1, true) or low:find("signboard", 1, true) then
+                                        paramName = "Diffuse"
+                                    end
+                                    if paramName then
+                                        local matKey = tostring(objAddr(mat)) .. ":" .. paramName
+                                        local mid = artMatCache[matKey]
+                                        if not isValidObj(mid) then
+                                            local okD, dmi = pcall(function() return smc:CreateDynamicMaterialInstance(mi, mat) end)
+                                            if okD and isValidObj(dmi) then
+                                                pcall(function() dmi:SetTextureParameterValue(FName(paramName), customArtTex) end)
+                                                artMatCache[matKey] = dmi
+                                                mid = dmi
+                                            end
+                                        end
+                                        if isValidObj(mid) then
+                                            pcall(function() smc:SetMaterial(mi, mid) end)
+                                            touched = true
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                        if touched then
+                            artPatchedSmcs[sa] = true
+                            swapped = swapped + 1
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    if swapped > 0 then
+        ipc.log("Applied custom wall art to " .. tostring(swapped) .. " paintings/posters/signs!")
+    end
+    return swapped
 end
 
 local function cleanKey(s)

@@ -1527,13 +1527,26 @@ function M.tickHudAndTags(netState, markers, prof, gs)
                         #peers + 1,
                         netState.ping or 18
                     )
+                elseif gs.aiState == 2 and gs.aiTargetIsMe then
+                    barStr = string.format("🚨 الجار يطاردك الآن! (%dm) — اهرب! | F5 تشتيت · G غرض",
+                        math.floor((gs.distToAiNeighbor or 0) + 0.5))
+                    barColor = { R = 0.78, G = 0.06, B = 0.06, A = 0.96 }
+                elseif gs.aiState == 2 then
+                    barStr = string.format("⚠️ الجار يطارد %s! (%dm) — فرصتك تدخل البيت! | M القائمة",
+                        (gs.aiTargetName ~= "" and gs.aiTargetName or "خويك"), math.floor((gs.distToAiNeighbor or 0) + 0.5))
+                    barColor = { R = 0.70, G = 0.28, B = 0.04, A = 0.94 }
+                elseif gs.aiState == 1 or gs.aiState == 3 then
+                    barStr = string.format("👀 الجار %s (%dm) | F5 تشتيت · G أعطِ غرض · H نداء",
+                        (gs.aiState == 1) and "سمع صوت ويتفقّد!" or "يدوّر عليكم بالبيت!",
+                        math.floor((gs.distToAiNeighbor or 0) + 0.5))
+                    barColor = { R = 0.58, G = 0.34, B = 0.05, A = 0.92 }
                 elseif gs.distToAiNeighbor and gs.distToAiNeighbor <= 11.0 then
                     barStr = string.format("تنبيه: الجار AI قريب منك (%dm)! | F5 تشتيت · G أعطِ غرض · H نداء",
                         math.floor(gs.distToAiNeighbor + 0.5))
                     barColor = { R = 0.65, G = 0.14, B = 0.05, A = 0.94 }
                 else
                     barStr = string.format(
-                        "BODKA تعاون | %s | لاعبين: %d | %dms | G غرض · H نداء · F5 تشتيت/مشهد · F6 نقل",
+                        "BODKA تعاون v4.0 | %s | لاعبين: %d | %dms | G غرض · H نداء · F5 تشتيت · F6 نقل",
                         netState.inviteCode ~= "" and netState.inviteCode or "LIVE",
                         #peers + 1,
                         netState.ping or 18

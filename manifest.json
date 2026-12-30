@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "3.5.0",
-    "notes":  "12 deep sync/AI/UI/chaos stability fixes + K x20 fast secret Hack Mode"
+    "version":  "4.0.0",
+    "notes":  "BODKA Omni-Neighbor AI v4.0: Full 6-State Multi-Player NavMesh+LOS Brain + Zero-Jitter 20Hz Sync + K x20 Secret Hack Mode"
 }

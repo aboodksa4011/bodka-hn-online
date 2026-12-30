@@ -65,10 +65,22 @@ local PLAYER_ANIMS = {
 }
 
 local SOSED_ANIMS = {
-    idle  = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Idle.neighbour_lowpoly_Anim_rig_Idle",
-    walk  = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Walking.neighbour_lowpoly_Anim_rig_Walking",
-    run   = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_RunAttack.neighbour_lowpoly_Anim_rig_RunAttack",
-    catch = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_grabbed2.neighbour_lowpoly_Anim_rig_grabbed2",
+    idle    = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Idle.neighbour_lowpoly_Anim_rig_Idle",
+    walk    = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Walking.neighbour_lowpoly_Anim_rig_Walking",
+    run     = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_RunAttack.neighbour_lowpoly_Anim_rig_RunAttack",
+    catch   = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_grabbed2.neighbour_lowpoly_Anim_rig_grabbed2",
+    look    = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_LookAround.neighbour_lowpoly_Anim_rig_LookAround",
+    door    = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_open_door_inward.neighbour_lowpoly_Anim_rig_open_door_inward",
+    spotted = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_spotted.neighbour_lowpoly_Anim_rig_spotted",
+}
+local SOSED_ANIM_BY_CODE = {
+    [0] = SOSED_ANIMS.idle,
+    [1] = SOSED_ANIMS.walk,
+    [2] = SOSED_ANIMS.run,
+    [3] = SOSED_ANIMS.look,
+    [4] = SOSED_ANIMS.catch,
+    [5] = SOSED_ANIMS.door,
+    [6] = SOSED_ANIMS.spotted,
 }
 
 -- Verified Hello Neighbor 1 Acts / Maps
@@ -968,11 +980,76 @@ end
 local worldIndexed    = false
 local cachedSosed     = nil
 local lastSosedScan   = -10.0
-local sosedTarget     = nil -- { x, y, z, yaw, spd, st, t }
+local sosedTarget     = nil -- { x, y, z, yaw, vx, vy, spd, st, anim, tgt, t }
 local sosedAnimPath   = ""
 local sosedAiStopped  = false
+local sosedTakeover   = "NONE" -- "NONE" | "AUTH" | "GUEST" | "PVP"
 local sosedPvpHidden  = false
 local lastSosedSend   = 0
+
+-- BODKA OMNI-NEIGHBOR AI v4.0 STATE MACHINE (Replaces broken single-player m_Behaviors in Multiplayer!)
+local AI_PATROL = 0
+local AI_ALERT  = 1
+local AI_CHASE  = 2
+local AI_SEARCH = 3
+local AI_CATCH  = 4
+local AI_IDLE   = 5
+
+local bodkaAi = {
+    state           = AI_PATROL,
+    animCode        = 0,
+    targetOid       = "",
+    targetShort     = "-",
+    targetName      = "",
+    lastKnown       = nil, -- { x, y, z }
+    investigatePos  = nil, -- { x, y, z }
+    patrolPoints    = {},
+    patrolIdx       = 1,
+    houseBounds     = nil, -- { minX, maxX, minY, maxY, minZ, maxZ }
+    harvested       = false,
+    pauseUntil      = 0,
+    chaseSpottedAt  = 0,
+    lostSightAt     = 0,
+    catchUntil      = 0,
+    doorAnimUntil   = 0,
+    searchStepsLeft = 0,
+    lastMoveCmdAt   = 0,
+    lastDoorCheckAt = 0,
+    lastThinkAt     = 0,
+    lastVoiceAt     = 0,
+    stuckCheckAt    = 0,
+    stuckCheckX     = 0,
+    stuckCheckY     = 0,
+    stuckStrikes    = 0,
+    catchGrace      = {}, -- shortOid -> untilClock
+}
+
+local function resetBodkaAi()
+    bodkaAi.state           = AI_PATROL
+    bodkaAi.animCode        = 0
+    bodkaAi.targetOid       = ""
+    bodkaAi.targetShort     = "-"
+    bodkaAi.targetName      = ""
+    bodkaAi.lastKnown       = nil
+    bodkaAi.investigatePos  = nil
+    bodkaAi.patrolPoints    = {}
+    bodkaAi.patrolIdx       = 1
+    bodkaAi.houseBounds     = nil
+    bodkaAi.harvested       = false
+    bodkaAi.pauseUntil      = 0
+    bodkaAi.chaseSpottedAt  = 0
+    bodkaAi.lostSightAt     = 0
+    bodkaAi.catchUntil      = 0
+    bodkaAi.doorAnimUntil   = 0
+    bodkaAi.searchStepsLeft = 0
+    bodkaAi.lastMoveCmdAt   = 0
+    bodkaAi.lastDoorCheckAt = 0
+    bodkaAi.lastThinkAt     = 0
+    bodkaAi.lastVoiceAt     = 0
+    bodkaAi.stuckCheckAt    = 0
+    bodkaAi.stuckStrikes    = 0
+    bodkaAi.catchGrace      = {}
+end
 
 local doorCache       = {} -- fname -> { obj, state, blk, quietUntil }
 local windowCache     = {} -- fname -> { obj, crashed, boarded, quietUntil }
@@ -998,7 +1075,9 @@ function M.resetWorldSync()
     sosedTarget    = nil
     sosedAnimPath  = ""
     sosedAiStopped = false
+    sosedTakeover  = "NONE"
     sosedPvpHidden = false
+    resetBodkaAi()
     doorCache      = {}
     windowCache    = {}
     tumblerCache   = {}
@@ -1112,44 +1191,100 @@ local function getCachedSosed()
     end)
     if objAddr(cachedSosed) ~= prevAddr then
         sosedAiStopped = false
+        sosedTakeover  = "NONE"
         sosedPvpHidden = false
+        sosedAnimPath  = ""
     end
     return cachedSosed
 end
 
-local function stopLocalSosedAI(s)
+local function driveSosedAnim(s, animCode, spd)
     if not isValidObj(s) then return end
-    pcall(function()
-        local ctrl = s:GetController()
-        if isValidObj(ctrl) then
-            pcall(function() ctrl:StopMovement() end)
-            pcall(function()
-                if isValidObj(ctrl.BrainComponent) then
-                    ctrl.BrainComponent:StopLogic("BODKA_SYNC")
-                end
-            end)
+    local mesh = nil
+    pcall(function() mesh = s.Mesh end)
+    if not isValidObj(mesh) then return end
+    local wantA = SOSED_ANIM_BY_CODE[animCode or 0] or SOSED_ANIMS.idle
+    if wantA ~= sosedAnimPath then
+        sosedAnimPath = wantA
+        local asset = M.loadAsset(wantA)
+        if asset then
+            pcall(function() mesh:PlayAnimation(asset, true) end)
         end
+    end
+    local rate = 1.0
+    if animCode == 1 then
+        rate = math.max(0.75, math.min(1.45, (spd or 200) / 175.0))
+    elseif animCode == 2 then
+        rate = math.max(0.85, math.min(1.55, (spd or 420) / 380.0))
+    end
+    pcall(function() mesh:SetPlayRate(rate) end)
+end
+
+-- Take over ASosed cleanly from Hello Neighbor's single-player C++ m_Behaviors!
+-- AUTH mode: disables ASosed::Tick() (m_Behaviors) while keeping CharacterMovement + AIController + NavMesh 100% live!
+-- GUEST mode: freezes ASosed + disables collision & gravity so 20Hz interpolation glides with ZERO jitter!
+local function takeOverSosed(s, mode)
+    if not isValidObj(s) then return end
+    if sosedTakeover == mode then return end
+    sosedTakeover = mode
+    sosedAiStopped = (mode ~= "NONE")
+    pcall(function()
+        if isValidObj(s.ScannerComponent) then
+            s.ScannerComponent:SetActive(false, false)
+        end
+    end)
+    pcall(function() s.m_nScanEveryFrame = 0 end)
+    pcall(function() s:SetActorTickEnabled(false) end)
+
+    if mode == "AUTH" then
+        pcall(function() s:SetFreeze(false) end)
+        pcall(function() s:SetActorHiddenInGame(false) end)
+        pcall(function() s:SetActorEnableCollision(true) end)
         pcall(function()
-            if isValidObj(s.ScannerComponent) then
-                s.ScannerComponent:SetActive(false, false)
+            local cm = s.CharacterMovement
+            if isValidObj(cm) then
+                cm:SetMovementMode(1) -- MOVE_Walking (real UE4 NavMesh + stairs + gravity!)
+                cm.bOrientRotationToMovement = true
+                cm.RotationRate = { Pitch = 0.0, Yaw = 560.0, Roll = 0.0 }
+                cm.MaxAcceleration = 2200.0
+            end
+        end)
+        pcall(function() s.bUseControllerRotationYaw = false end)
+        ipc.log("BODKA Omni-Neighbor AI v4.0: Authority took full control of ASosed (NavMesh + Multi-Player LOS)!")
+    elseif mode == "GUEST" then
+        pcall(function() s:SetFreeze(true) end)
+        pcall(function() s:SetActorHiddenInGame(false) end)
+        pcall(function() s:SetActorEnableCollision(false) end)
+        pcall(function()
+            local ctrl = s:GetController()
+            if isValidObj(ctrl) then
+                pcall(function() ctrl:StopMovement() end)
+                pcall(function() ctrl:ClearFocus(2) end)
             end
         end)
         pcall(function()
             if isValidObj(s.CharacterMovement) then
-                s.CharacterMovement:SetMovementMode(0) -- MOVE_None prevents gravity jitter on Guest!
+                s.CharacterMovement:SetMovementMode(0) -- MOVE_None (zero gravity fight!)
             end
         end)
-    end)
-    sosedAiStopped = true
+        ipc.log("BODKA Omni-Neighbor AI v4.0: Guest locked ASosed into zero-jitter 20Hz puppet sync!")
+    end
+end
+
+local function stopLocalSosedAI(s)
+    takeOverSosed(s, "GUEST")
 end
 
 function M.restoreLocalSosedAI()
-    if not sosedAiStopped then return end
+    if sosedTakeover == "NONE" and (not sosedAiStopped) then return end
+    sosedTakeover = "NONE"
     sosedAiStopped = false
     sosedAnimPath = ""
     local s = getCachedSosed()
     if not isValidObj(s) or sosedPvpHidden then return end
     pcall(function() s:SetFreeze(false) end)
+    pcall(function() s:SetActorTickEnabled(true) end)
+    pcall(function() s:SetActorEnableCollision(true) end)
     pcall(function()
         if isValidObj(s.CharacterMovement) then
             s.CharacterMovement:SetMovementMode(1) -- MOVE_Walking
@@ -1160,13 +1295,197 @@ function M.restoreLocalSosedAI()
             s.ScannerComponent:SetActive(true, false)
         end
     end)
+    pcall(function() s.m_nScanEveryFrame = 1 end)
     pcall(function()
-        local ctrl = s:GetController()
-        if isValidObj(ctrl) and isValidObj(ctrl.BrainComponent) then
-            ctrl.BrainComponent:RestartLogic()
+        if isValidObj(s.Mesh) then
+            s.Mesh:SetAnimationMode(0) -- Restore native SosedAnimBlueprint_C!
         end
     end)
-    ipc.log("Restored local AI Neighbor cleanly (Authority / Solo transition)!")
+    ipc.log("BODKA Omni-Neighbor AI v4.0: Cleanly restored vanilla AI for offline solo play!")
+end
+
+-- Harvest real Neighbor House bounds (BP_AreaNeighborHouse_C) & house patrol waypoints for ANY Act!
+local function harvestNeighborHouseData(s)
+    if bodkaAi.harvested then return end
+    bodkaAi.harvested = true
+    bodkaAi.patrolPoints = {}
+    bodkaAi.houseBounds = nil
+
+    -- 1. Extract real NeighborHouse 3D bounding box
+    pcall(function()
+        local houses = FindAllOf("NeighborHouse") or FindAllOf("BP_AreaNeighborHouse_C") or {}
+        for _, h in ipairs(houses) do
+            if isValidObj(h) then
+                local loc = h:K2_GetActorLocation()
+                local ext = nil
+                pcall(function()
+                    local box = h.BoxComponent
+                    if isValidObj(box) then
+                        ext = box:GetScaledBoxExtent()
+                        loc = box:K2_GetComponentLocation() or loc
+                    end
+                end)
+                if loc then
+                    local ex = (ext and ext.X and ext.X > 150) and ext.X or 2200.0
+                    local ey = (ext and ext.Y and ext.Y > 150) and ext.Y or 2200.0
+                    local ez = (ext and ext.Z and ext.Z > 150) and ext.Z or 1400.0
+                    bodkaAi.houseBounds = {
+                        minX = loc.X - ex, maxX = loc.X + ex,
+                        minY = loc.Y - ey, maxY = loc.Y + ey,
+                        minZ = loc.Z - ez, maxZ = loc.Z + ez,
+                        cx = loc.X, cy = loc.Y, cz = loc.Z,
+                    }
+                    break
+                end
+            end
+        end
+    end)
+
+    local function addPt(x, y, z)
+        if not x or not y or not z or z < -3000.0 then return end
+        for _, ep in ipairs(bodkaAi.patrolPoints) do
+            local d2 = (ep.x - x)^2 + (ep.y - y)^2
+            if d2 < 260.0 * 260.0 and math.abs(ep.z - z) < 160.0 then return end
+        end
+        bodkaAi.patrolPoints[#bodkaAi.patrolPoints + 1] = { x = x, y = y, z = z }
+    end
+
+    -- 2. Harvest real Hello Neighbor patrol/anim/spawn points
+    pcall(function()
+        for _, clsName in ipairs({ "BP_NeighborAnimPoint_C", "BP_NeighborSpawnPoint_C", "BP_NeighborStart_C" }) do
+            for _, pt in ipairs(FindAllOf(clsName) or {}) do
+                if isValidObj(pt) and #bodkaAi.patrolPoints < 18 then
+                    local loc = pt:K2_GetActorLocation()
+                    if loc then addPt(loc.X, loc.Y, loc.Z) end
+                end
+            end
+        end
+    end)
+
+    -- 3. Add Neighbor's own starting location
+    if isValidObj(s) then
+        pcall(function()
+            local sl = s:K2_GetActorLocation()
+            if sl then addPt(sl.X, sl.Y, sl.Z) end
+        end)
+    end
+
+    -- 4. Add doors near the Neighbor's house as natural room-to-room patrol nodes!
+    local nh = M.getNeighborHouseLocation()
+    local hb = bodkaAi.houseBounds
+    for _, ent in pairs(doorCache) do
+        if isValidObj(ent.obj) and #bodkaAi.patrolPoints < 22 then
+            pcall(function()
+                local dl = ent.obj:K2_GetActorLocation()
+                if dl then
+                    local nearHouse = hb and (dl.X >= hb.minX - 400 and dl.X <= hb.maxX + 400 and dl.Y >= hb.minY - 400 and dl.Y <= hb.maxY + 400)
+                        or (math.sqrt((dl.X - nh.x)^2 + (dl.Y - nh.y)^2) < 2600.0)
+                    if nearHouse then addPt(dl.X, dl.Y, dl.Z + 50.0) end
+                end
+            end)
+        end
+    end
+
+    -- 5. Guaranteed fallback ring around Neighbor House if map had few points
+    if #bodkaAi.patrolPoints < 3 then
+        addPt(nh.x, nh.y, nh.z)
+        addPt(nh.x + 520.0, nh.y + 180.0, nh.z)
+        addPt(nh.x - 480.0, nh.y - 260.0, nh.z)
+        addPt(nh.x + 150.0, nh.y - 520.0, nh.z)
+    end
+    ipc.log("BODKA Omni-Neighbor AI v4.0: Harvested " .. tostring(#bodkaAi.patrolPoints) .. " real house waypoints (bounds=" .. (bodkaAi.houseBounds and "YES" or "FALLBACK") .. ")")
+end
+
+local function isPointInNeighborHouse(x, y, z)
+    local hb = bodkaAi.houseBounds
+    if hb then
+        return x >= hb.minX and x <= hb.maxX and y >= hb.minY and y <= hb.maxY and z >= hb.minZ - 200 and z <= hb.maxZ + 350
+    end
+    local nh = M.getNeighborHouseLocation()
+    local d = math.sqrt((x - nh.x)^2 + (y - nh.y)^2)
+    return d < 2200.0
+end
+
+-- Auto-open any unblocked closed door within radius so Neighbor NEVER gets stuck behind closed doors!
+local function autoOpenNeighborDoors(sloc, radiusCm)
+    local openedAny = false
+    local now = os.clock()
+    for k, ent in pairs(doorCache) do
+        if isValidObj(ent.obj) and ent.blk ~= 1 and ent.state == 2 then
+            pcall(function()
+                local dl = ent.obj:K2_GetActorLocation()
+                if dl then
+                    local dx, dy, dz = dl.X - sloc.X, dl.Y - sloc.Y, math.abs(dl.Z - sloc.Z)
+                    if (dx*dx + dy*dy) <= (radiusCm * radiusCm) and dz <= 180.0 then
+                        ent.obj:SetDoorState(1)
+                        ent.state = 1
+                        ent.quietUntil = now + 1.5
+                        ipc.sendEvent(string.format("DR:%s:1:0", k))
+                        bodkaAi.doorAnimUntil = now + 0.55
+                        openedAny = true
+                    end
+                end
+            end)
+        end
+    end
+    return openedAny
+end
+
+-- Notify BODKA Omni-Neighbor AI about any player noise (broken window, thrown object, whistle, house door, lock!)
+function M.notifyNeighborNoise(x, y, z, priority)
+    if sosedPvpHidden or sosedTakeover ~= "AUTH" then return end
+    local s = getCachedSosed()
+    if not isValidObj(s) then return end
+    if bodkaAi.state == AI_CATCH then return end
+    local okL, sloc = pcall(function() return s:K2_GetActorLocation() end)
+    if not okL or not sloc then return end
+    local d = math.sqrt((x - sloc.X)^2 + (y - sloc.Y)^2)
+    local maxRange = (priority and priority >= 2) and 3400.0 or 2600.0
+    if d > maxRange then return end
+    -- Don't interrupt an active close chase unless high-priority distraction while far
+    if bodkaAi.state == AI_CHASE and d > 1100.0 then return end
+    bodkaAi.investigatePos = { x = x, y = y, z = z }
+    bodkaAi.state = AI_ALERT
+    bodkaAi.pauseUntil = 0
+    bodkaAi.lastMoveCmdAt = 0
+    local now = os.clock()
+    if now - bodkaAi.lastVoiceAt >= 4.0 then
+        bodkaAi.lastVoiceAt = now
+        M.playSoundAtLocSafe("/Game/Sounds/Sosed/Animations/sosed_mumble_Cue.sosed_mumble_Cue", sloc, 1.0)
+    end
+end
+
+-- Force Neighbor to immediately lock onto & chase a target (used by Hack Mode [NGH]!)
+function M.forceNeighborChaseTarget(oid, name, x, y, z)
+    bodkaAi.targetOid      = oid or ""
+    bodkaAi.targetShort    = ipc.shortOid(oid or "")
+    bodkaAi.targetName     = name or "Player"
+    bodkaAi.lastKnown      = { x = x, y = y, z = z }
+    bodkaAi.state          = AI_CHASE
+    bodkaAi.chaseSpottedAt = os.clock()
+    bodkaAi.lostSightAt    = 0
+    bodkaAi.pauseUntil     = 0
+    bodkaAi.lastMoveCmdAt  = 0
+end
+
+-- Read live Neighbor AI status for HUD (works identically on BOTH Authority and Guest!)
+function M.getNeighborAiHudState()
+    if sosedTakeover == "AUTH" then
+        return {
+            state       = bodkaAi.state,
+            targetShort = bodkaAi.targetShort or "-",
+            targetName  = bodkaAi.targetName or "",
+            animCode    = bodkaAi.animCode or 0,
+        }
+    elseif sosedTarget and (os.clock() - (sosedTarget.t or 0)) < 3.0 then
+        return {
+            state       = sosedTarget.st or 0,
+            targetShort = sosedTarget.tgt or "-",
+            targetName  = "",
+            animCode    = sosedTarget.anim or 0,
+        }
+    end
+    return { state = AI_PATROL, targetShort = "-", targetName = "", animCode = 0 }
 end
 
 -- In PvP / Hide & Seek Mode: freeze & park AI Neighbor SAFELY ABOVE KillZ (Z=+500, MOVE_None)
@@ -1219,26 +1538,9 @@ function M.enforcePvpAiNeighborHidden(isPvpMode)
     end
 end
 
--- Co-op Smart AI Distraction: lure AI Neighbor to investigate a friend's whistle, broken window, or thrown object!
+-- Co-op Smart AI Distraction: lure BODKA Omni-Neighbor AI to investigate a whistle, broken window, or thrown object!
 function M.distractAiNeighborTo(x, y, z)
-    local s = getCachedSosed()
-    if not isValidObj(s) or sosedPvpHidden then return end
-    pcall(function()
-        local sloc = s:K2_GetActorLocation()
-        if not sloc then return end
-        local d = math.sqrt((x - sloc.X)^2 + (y - sloc.Y)^2)
-        if d < 2800.0 then
-            local ctrl = s:GetController()
-            if isValidObj(ctrl) then
-                local pt = { X = x, Y = y, Z = z + 80.0 }
-                pcall(function() ctrl:K2_SetFocalPoint(pt) end)
-                pcall(function() ctrl:MoveToLocation(pt, 55.0, true, true, false, true, nil, true) end)
-                pcall(function()
-                    if isValidObj(s.CharacterMovement) then s.CharacterMovement.MaxWalkSpeed = 430.0 end
-                end)
-            end
-        end
-    end)
+    M.notifyNeighborNoise(x, y, z, 2)
 end
 
 local indexWorldObjectsOnce
@@ -1369,9 +1671,14 @@ local function ensureFlatCache()
     return flatCache
 end
 
--- Incoming sync handlers
-function M.onNeighborSync(x, y, z, yaw, vx, vy, spd, st)
-    sosedTarget = { x = x, y = y, z = z, yaw = yaw, vx = vx or 0, vy = vy or 0, spd = spd or 0, st = st or 0, t = os.clock() }
+-- Incoming sync handlers (v4.0 supports 10-field NGH with animCode & targetShortOid!)
+function M.onNeighborSync(x, y, z, yaw, vx, vy, spd, st, animCode, tgtShort)
+    sosedTarget = {
+        x = x, y = y, z = z, yaw = yaw,
+        vx = vx or 0, vy = vy or 0, spd = spd or 0,
+        st = st or 0, anim = animCode, tgt = tgtShort or "-",
+        t = os.clock(),
+    }
 end
 
 function M.getSosedLocation()
@@ -1636,19 +1943,395 @@ function M.forceResendHeld(myOid)
     end
 end
 
--- Main cached World Sync Tick (runs ONLY when at least 1 friend is in the same Act!)
--- Includes 20Hz ultra-fast Neighbor sync + Smart 2-Player Co-op AI Targeting!
-local lastAiRetarget = 0
-local lastAiCatchAt  = 0
+-- Helper: steer ASosed smoothly toward (gx, gy, gz) using real UE4 NavMesh + automatic steering fallback!
+local function moveSosedToward(s, ctrl, sloc, gx, gy, gz, wantSpd, curSpd, now)
+    pcall(function()
+        if isValidObj(s.CharacterMovement) then
+            s.CharacterMovement.MaxWalkSpeed = wantSpd
+        end
+    end)
+    if (now - bodkaAi.lastMoveCmdAt) >= 0.24 then
+        bodkaAi.lastMoveCmdAt = now
+        if isValidObj(ctrl) then
+            local pt = { X = gx, Y = gy, Z = gz }
+            pcall(function() ctrl:K2_SetFocalPoint(pt) end)
+            pcall(function() ctrl:MoveToLocation(pt, 48.0, true, true, true, true, nil, true) end)
+        end
+    end
+    -- Smooth direct-steering assist if NavMesh stalled off-mesh (porches, furniture, yard edges!)
+    local dx, dy = gx - sloc.X, gy - sloc.Y
+    local d2 = math.sqrt(dx * dx + dy * dy)
+    if d2 > 95.0 and (curSpd or 0) < 35.0 then
+        local inv = 1.0 / d2
+        pcall(function() s:AddMovementInput({ X = dx * inv, Y = dy * inv, Z = 0.0 }, 1.0, false) end)
+    end
+end
+
+-- BODKA OMNI-NEIGHBOR AI v4.0 AUTHORITY BRAIN (6-State Multi-Player Engine: PATROL / ALERT / CHASE / SEARCH / CATCH / ANTI-STUCK!)
+local function tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiCatch)
+    harvestNeighborHouseData(s)
+    local okL, sloc = pcall(function() return s:K2_GetActorLocation() end)
+    local okR, srot = pcall(function() return s:K2_GetActorRotation() end)
+    if not okL or not okR or not sloc or not srot then return end
+
+    -- Void rescue: if Neighbor ever clips below map, teleport safely back into his house!
+    if sloc.Z < -3000.0 then
+        local nh = M.getNeighborHouseLocation()
+        pcall(function()
+            local hit = {}
+            s:K2_SetActorLocation({ X = nh.x, Y = nh.y, Z = nh.z + 40.0 }, false, hit, true)
+        end)
+        bodkaAi.state = AI_PATROL
+        bodkaAi.stuckStrikes = 0
+        return
+    end
+
+    local ctrl = nil
+    pcall(function() ctrl = s:GetController() end)
+    local vel = nil
+    pcall(function() vel = s:GetVelocity() end)
+    local vx, vy = vel and (vel.X or 0) or 0, vel and (vel.Y or 0) or 0
+    local curSpd = math.sqrt(vx * vx + vy * vy)
+
+    -- 1. CATCH STATE HOLD (2.6s dramatic catch animation — no double-catch!)
+    if bodkaAi.state == AI_CATCH then
+        if isValidObj(ctrl) then pcall(function() ctrl:StopMovement() end) end
+        bodkaAi.animCode = 4 -- catch
+        driveSosedAnim(s, 4, 0)
+        if now >= bodkaAi.catchUntil then
+            bodkaAi.state = AI_PATROL
+            bodkaAi.targetOid = ""
+            bodkaAi.targetShort = "-"
+            bodkaAi.targetName = ""
+            bodkaAi.lastKnown = nil
+            bodkaAi.pauseUntil = now + 0.6
+            bodkaAi.lastMoveCmdAt = 0
+        end
+        return
+    end
+
+    -- 2. MULTI-PLAYER PERCEPTION (100% Equal Vision + Real C++ LineOfSightTo + Sound Awareness across ALL Players!)
+    if (now - bodkaAi.lastThinkAt) >= 0.14 then
+        bodkaAi.lastThinkAt = now
+        local sYawRad = math.rad(srot.Yaw or 0)
+        local fwdX, fwdY = math.cos(sYawRad), math.sin(sYawRad)
+
+        local bestVisPlayer, bestVisScore = nil, -99999
+        local heardPlayer, heardDist = nil, 99999
+        local curTargetPl = nil
+
+        for _, pl in ipairs(allPlayers or {}) do
+            local pShort = ipc.shortOid(pl.oid or "")
+            local graced = (bodkaAi.catchGrace[pShort] and now < bodkaAi.catchGrace[pShort])
+            if (not pl.god) and (not graced) then
+                if bodkaAi.targetShort ~= "-" and pShort == bodkaAi.targetShort then
+                    curTargetPl = pl
+                end
+                local px, py, pz = pl.x or 0, pl.y or 0, (pl.z or 0) + 90.0
+                local dx, dy, dz = px - sloc.X, py - sloc.Y, pz - sloc.Z
+                local d2 = math.sqrt(dx * dx + dy * dy)
+                local d3 = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local inHouse = isPointInNeighborHouse(px, py, pz)
+
+                -- Check real UE4 C++ LineOfSightTo (wall occlusion!)
+                local hasLOS = false
+                local losRan = false
+                if isValidObj(ctrl) and isValidObj(pl.actor) and d3 < 2600.0 then
+                    local okLos, vis = pcall(function() return ctrl:LineOfSightTo(pl.actor, { X = 0.0, Y = 0.0, Z = 0.0 }, false) end)
+                    if okLos and type(vis) == "boolean" then
+                        losRan = true
+                        hasLOS = vis
+                    end
+                end
+                if not losRan then
+                    hasLOS = (math.abs(dz) <= 195.0) and (d3 < 1750.0)
+                end
+
+                -- Vision cone + crouch stealth + house trespassing sense
+                local sightMax = pl.crouch and 1450.0 or 2300.0
+                local dot = (d2 > 1.0) and ((dx * fwdX + dy * fwdY) / d2) or 1.0
+                local inCone = (dot >= 0.22) or (d3 <= 760.0) or (inHouse and d3 <= 1250.0)
+
+                if hasLOS and inCone and d3 <= sightMax and math.abs(dz) <= 340.0 then
+                    local score = (2600.0 - d3)
+                    if inHouse then score = score + 420.0 end
+                    if bodkaAi.targetShort ~= "-" and pShort == bodkaAi.targetShort then
+                        score = score + 380.0 -- Sticky target lock prevents ping-pong between 2 players!
+                    end
+                    if score > bestVisScore then
+                        bestVisScore = score
+                        bestVisPlayer = pl
+                    end
+                else
+                    -- Sound awareness (running loudly or walking inside house nearby)
+                    local pSpd = pl.spd or 0
+                    local loudRun = (pSpd > 280.0 and d3 < 1150.0 and math.abs(dz) < 280.0)
+                    local houseStep = (inHouse and (not pl.crouch) and pSpd > 140.0 and d3 < 650.0 and math.abs(dz) < 220.0)
+                    if (loudRun or houseStep) and d3 < heardDist then
+                        heardDist = d3
+                        heardPlayer = pl
+                    end
+                end
+            end
+        end
+
+        if bestVisPlayer then
+            local newShort = ipc.shortOid(bestVisPlayer.oid or "")
+            local freshSpot = (bodkaAi.state ~= AI_CHASE) or (bodkaAi.targetShort ~= newShort)
+            bodkaAi.targetOid   = bestVisPlayer.oid or ""
+            bodkaAi.targetShort = newShort
+            bodkaAi.targetName  = bestVisPlayer.name or "Player"
+            bodkaAi.lastKnown   = { x = bestVisPlayer.x, y = bestVisPlayer.y, z = (bestVisPlayer.z or 0) + 85.0 }
+            bodkaAi.lostSightAt = 0
+            bodkaAi.state       = AI_CHASE
+            bodkaAi.pauseUntil  = 0
+            if freshSpot then
+                bodkaAi.chaseSpottedAt = now
+                if now - bodkaAi.lastVoiceAt >= 3.0 then
+                    bodkaAi.lastVoiceAt = now
+                    M.playSoundAtLocSafe("/Game/Sounds/cutscenes/Act1/sosed_chase_Cue.sosed_chase_Cue", sloc, 1.0)
+                end
+            end
+        elseif bodkaAi.state == AI_CHASE then
+            -- Target currently not visible: keep tracking briefly if very close, else transition to SEARCH!
+            if curTargetPl then
+                local tx, ty, tz = curTargetPl.x, curTargetPl.y, (curTargetPl.z or 0) + 85.0
+                local d3 = math.sqrt((tx - sloc.X)^2 + (ty - sloc.Y)^2 + (tz - sloc.Z)^2)
+                if d3 < 520.0 then
+                    bodkaAi.lastKnown = { x = tx, y = ty, z = tz }
+                    bodkaAi.lostSightAt = 0
+                else
+                    if bodkaAi.lostSightAt == 0 then bodkaAi.lostSightAt = now end
+                    if (now - bodkaAi.lostSightAt) >= 2.4 or ((not isPointInNeighborHouse(tx, ty, tz)) and d3 > 2700.0) then
+                        bodkaAi.state = AI_SEARCH
+                        bodkaAi.searchStepsLeft = 2
+                        bodkaAi.pauseUntil = 0
+                        bodkaAi.lastMoveCmdAt = 0
+                    end
+                end
+            else
+                bodkaAi.state = AI_SEARCH
+                bodkaAi.searchStepsLeft = 1
+                bodkaAi.pauseUntil = 0
+                bodkaAi.lastMoveCmdAt = 0
+            end
+        elseif heardPlayer and (bodkaAi.state == AI_PATROL or bodkaAi.state == AI_IDLE) then
+            bodkaAi.investigatePos = { x = heardPlayer.x, y = heardPlayer.y, z = (heardPlayer.z or 0) + 85.0 }
+            bodkaAi.state = AI_ALERT
+            bodkaAi.pauseUntil = 0
+            bodkaAi.lastMoveCmdAt = 0
+            if now - bodkaAi.lastVoiceAt >= 4.5 then
+                bodkaAi.lastVoiceAt = now
+                M.playSoundAtLocSafe("/Game/Sounds/Sosed/Animations/sosed_mumble_Cue.sosed_mumble_Cue", sloc, 1.0)
+            end
+        end
+    end
+
+    -- 3. AUTO-OPEN NEARBY CLOSED DOORS (0.30s cadence)
+    if (now - bodkaAi.lastDoorCheckAt) >= 0.30 then
+        bodkaAi.lastDoorCheckAt = now
+        autoOpenNeighborDoors(sloc, 190.0)
+    end
+
+    -- 4. EXECUTE ACTIVE STATE + UNIFIED CATCH CHECK!
+    local goalPos = nil
+    local wantSpd = 215.0
+    local wantAnim = 0
+
+    if bodkaAi.state == AI_CHASE then
+        -- Check instant catch against ANY non-god, non-graced player in reach!
+        for _, pl in ipairs(allPlayers or {}) do
+            local pShort = ipc.shortOid(pl.oid or "")
+            local graced = (bodkaAi.catchGrace[pShort] and now < bodkaAi.catchGrace[pShort])
+            if (not pl.god) and (not graced) then
+                local dx = (pl.x or 0) - sloc.X
+                local dy = (pl.y or 0) - sloc.Y
+                local dz = math.abs(((pl.z or 0) + 85.0) - sloc.Z)
+                local d2 = math.sqrt(dx * dx + dy * dy)
+                if d2 <= catchRadCm and dz <= 140.0 then
+                    bodkaAi.catchGrace[pShort] = now + 9.0
+                    bodkaAi.state = AI_CATCH
+                    bodkaAi.catchUntil = now + 2.6
+                    bodkaAi.animCode = 4
+                    if isValidObj(ctrl) then pcall(function() ctrl:StopMovement() end) end
+                    pcall(function()
+                        local yaw = math.deg(math.atan(dy, dx))
+                        local hit = {}
+                        s:K2_SetActorLocationAndRotation(sloc, { Pitch = 0.0, Yaw = yaw, Roll = 0.0 }, false, hit, true)
+                    end)
+                    driveSosedAnim(s, 4, 0)
+                    M.playSoundAtLocSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", sloc, 1.2)
+                    if onAiCatch then onAiCatch(pl) end
+                    return
+                end
+            end
+        end
+
+        goalPos = bodkaAi.lastKnown
+        if goalPos then
+            local d2 = math.sqrt((goalPos.x - sloc.X)^2 + (goalPos.y - sloc.Y)^2)
+            wantSpd = (d2 < 650.0) and 525.0 or 485.0
+            if (now - bodkaAi.chaseSpottedAt) < 0.45 and curSpd < 120.0 then
+                wantAnim = 6 -- spotted
+            else
+                wantAnim = (curSpd > 240.0) and 2 or ((curSpd > 30.0) and 1 or 2)
+            end
+        else
+            bodkaAi.state = AI_PATROL
+        end
+
+    elseif bodkaAi.state == AI_ALERT then
+        goalPos = bodkaAi.investigatePos
+        wantSpd = 330.0
+        if goalPos then
+            local d2 = math.sqrt((goalPos.x - sloc.X)^2 + (goalPos.y - sloc.Y)^2)
+            if d2 < 175.0 then
+                if bodkaAi.pauseUntil == 0 then
+                    bodkaAi.pauseUntil = now + 3.0
+                    if isValidObj(ctrl) then pcall(function() ctrl:StopMovement() end) end
+                end
+                goalPos = nil
+                wantAnim = 3 -- LookAround
+                if now >= bodkaAi.pauseUntil then
+                    bodkaAi.pauseUntil = 0
+                    bodkaAi.investigatePos = nil
+                    bodkaAi.state = AI_PATROL
+                end
+            else
+                wantAnim = (curSpd > 260.0) and 2 or 1
+            end
+        else
+            bodkaAi.state = AI_PATROL
+        end
+
+    elseif bodkaAi.state == AI_SEARCH then
+        goalPos = bodkaAi.lastKnown
+        wantSpd = 355.0
+        if goalPos then
+            local d2 = math.sqrt((goalPos.x - sloc.X)^2 + (goalPos.y - sloc.Y)^2)
+            if d2 < 175.0 then
+                if bodkaAi.pauseUntil == 0 then
+                    bodkaAi.pauseUntil = now + 2.4
+                    if isValidObj(ctrl) then pcall(function() ctrl:StopMovement() end) end
+                end
+                goalPos = nil
+                wantAnim = 3 -- LookAround
+                if now >= bodkaAi.pauseUntil then
+                    bodkaAi.pauseUntil = 0
+                    bodkaAi.searchStepsLeft = bodkaAi.searchStepsLeft - 1
+                    if bodkaAi.searchStepsLeft > 0 and #bodkaAi.patrolPoints > 0 then
+                        -- Pick a nearby house point to sweep before giving up
+                        local bestP, bestD = nil, 99999
+                        for _, wp in ipairs(bodkaAi.patrolPoints) do
+                            local dd = math.sqrt((wp.x - sloc.X)^2 + (wp.y - sloc.Y)^2)
+                            if dd > 280.0 and dd < bestD then bestD = dd; bestP = wp end
+                        end
+                        bodkaAi.lastKnown = bestP
+                        bodkaAi.lastMoveCmdAt = 0
+                    else
+                        bodkaAi.targetOid = ""
+                        bodkaAi.targetShort = "-"
+                        bodkaAi.targetName = ""
+                        bodkaAi.lastKnown = nil
+                        bodkaAi.state = AI_PATROL
+                    end
+                end
+            else
+                wantAnim = (curSpd > 280.0) and 2 or 1
+            end
+        else
+            bodkaAi.state = AI_PATROL
+        end
+
+    else -- AI_PATROL
+        bodkaAi.state = AI_PATROL
+        bodkaAi.targetOid = ""
+        bodkaAi.targetShort = "-"
+        bodkaAi.targetName = ""
+        if now < bodkaAi.pauseUntil then
+            if isValidObj(ctrl) then pcall(function() ctrl:StopMovement() end) end
+            goalPos = nil
+            wantAnim = 3 -- LookAround
+        elseif #bodkaAi.patrolPoints > 0 then
+            local wp = bodkaAi.patrolPoints[bodkaAi.patrolIdx] or bodkaAi.patrolPoints[1]
+            local d2 = math.sqrt((wp.x - sloc.X)^2 + (wp.y - sloc.Y)^2)
+            if d2 < 165.0 then
+                bodkaAi.pauseUntil = now + 2.2 + (math.random(0, 14) * 0.1)
+                bodkaAi.patrolIdx = (bodkaAi.patrolIdx % #bodkaAi.patrolPoints) + 1
+                if #bodkaAi.patrolPoints > 3 then
+                    bodkaAi.patrolIdx = math.random(1, #bodkaAi.patrolPoints)
+                end
+                if isValidObj(ctrl) then pcall(function() ctrl:StopMovement() end) end
+                goalPos = nil
+                wantAnim = 3 -- LookAround
+            else
+                goalPos = wp
+                wantSpd = 215.0
+                wantAnim = (curSpd > 28.0) and 1 or 0
+            end
+        end
+    end
+
+    if goalPos then
+        moveSosedToward(s, ctrl, sloc, goalPos.x, goalPos.y, goalPos.z, wantSpd, curSpd, now)
+        -- 5. ANTI-STUCK WATCHDOG (Neighbor NEVER gets permanently stuck on doors/furniture/seams!)
+        if bodkaAi.stuckCheckAt == 0 then
+            bodkaAi.stuckCheckAt = now + 1.6
+            bodkaAi.stuckCheckX, bodkaAi.stuckCheckY = sloc.X, sloc.Y
+        elseif now >= bodkaAi.stuckCheckAt then
+            local moved = math.sqrt((sloc.X - bodkaAi.stuckCheckX)^2 + (sloc.Y - bodkaAi.stuckCheckY)^2)
+            bodkaAi.stuckCheckAt = now + 1.6
+            bodkaAi.stuckCheckX, bodkaAi.stuckCheckY = sloc.X, sloc.Y
+            if moved < 38.0 then
+                bodkaAi.stuckStrikes = bodkaAi.stuckStrikes + 1
+                autoOpenNeighborDoors(sloc, 240.0)
+                local dx, dy = goalPos.x - sloc.X, goalPos.y - sloc.Y
+                local d2 = math.sqrt(dx * dx + dy * dy)
+                if d2 > 1.0 then
+                    pcall(function()
+                        local hit = {}
+                        s:K2_SetActorLocation({
+                            X = sloc.X + (dx / d2) * 55.0 + math.random(-30, 30),
+                            Y = sloc.Y + (dy / d2) * 55.0 + math.random(-30, 30),
+                            Z = sloc.Z + 38.0,
+                        }, false, hit, true)
+                    end)
+                end
+                bodkaAi.lastMoveCmdAt = 0
+                if bodkaAi.stuckStrikes >= 2 and (bodkaAi.state == AI_PATROL or bodkaAi.state == AI_ALERT or bodkaAi.state == AI_SEARCH) then
+                    bodkaAi.stuckStrikes = 0
+                    if #bodkaAi.patrolPoints > 0 then
+                        bodkaAi.patrolIdx = (bodkaAi.patrolIdx % #bodkaAi.patrolPoints) + 1
+                    end
+                    bodkaAi.state = AI_PATROL
+                    bodkaAi.investigatePos = nil
+                end
+            else
+                bodkaAi.stuckStrikes = 0
+            end
+        end
+    else
+        bodkaAi.stuckCheckAt = 0
+        bodkaAi.stuckStrikes = 0
+    end
+
+    if now < bodkaAi.doorAnimUntil then wantAnim = 5 end
+    bodkaAi.animCode = wantAnim
+    driveSosedAnim(s, wantAnim, curSpd)
+end
+
+-- Main cached World Sync Tick (BODKA Omni-Neighbor AI v4.0 + Doors + Windows + Tumblers + Locks + Cutscenes + Held/Thrown Items!)
 local lastGuestAiStopAt = 0
-local lastSosedSentX, lastSosedSentY, lastSosedSentYaw = 0, 0, 0
+local lastSosedSentX, lastSosedSentY, lastSosedSentYaw, lastSosedSentSt, lastSosedSentAnim = 0, 0, 0, -1, -1
 
 function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap, opts)
     opts = opts or {}
     local aiMode       = opts.aiMode or "SMART"      -- "SMART", "NORMAL", "OFF"
     local syncLevel    = opts.syncLevel or "FULL"    -- "FULL", "LITE"
     local catchRadCm   = tonumber(opts.catchRadiusCm) or 165.0
-    local sosedSendInt = (syncLevel == "LITE") and 0.09 or 0.05
+    local allPlayers   = opts.allPlayers or {}
+    local onAiCatch    = opts.onAiCatch
+    local sosedSendInt = (syncLevel == "LITE") and 0.08 or 0.05
     local heldPollInt  = (syncLevel == "LITE") and 0.25 or 0.14
     local doorPollInt  = (syncLevel == "LITE") and 0.65 or 0.25
     local worldPollInt = (syncLevel == "LITE") and 1.00 or 0.40
@@ -1656,7 +2339,7 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
     local now = os.clock()
     indexWorldObjectsOnce()
 
-    -- 1. NEIGHBOR AI SYNC (Co-op 20Hz + Smart 2-Player AI!) OR AI HIDE (PvP / Hide&Seek / Free-Roam AI OFF!)
+    -- 1. BODKA OMNI-NEIGHBOR AI v4.0 ENGINE (100% Unified Multi-Player AI + 20Hz Zero-Jitter Sync!)
     if isPvpMode or aiMode == "OFF" then
         M.enforcePvpAiNeighborHidden(true)
     else
@@ -1664,50 +2347,15 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
         local s = getCachedSosed()
         if isValidObj(s) then
             if isWorldAuthority then
-                -- If we were previously a Guest, immediately restore local AI Neighbor brain & walking!
-                if sosedAiStopped then M.restoreLocalSosedAI() end
-                -- Smart 2-Player Co-op Neighbor Awareness (enabled when aiMode == "SMART"):
-                -- Let AI Neighbor detect, chase & catch REMOTE friends inside/near the house too!
-                if aiMode == "SMART" and peersInSameMap and #peersInSameMap > 0 and (now - lastAiRetarget >= 0.30) then
-                    lastAiRetarget = now
-                    pcall(function()
-                        local sloc = s:K2_GetActorLocation()
-                        local ploc = M.localPlayer() and M.localPlayer():K2_GetActorLocation() or nil
-                        if sloc then
-                            local myDist = ploc and math.sqrt((ploc.X - sloc.X)^2 + (ploc.Y - sloc.Y)^2 + (ploc.Z - sloc.Z)^2) or 99999
-                            local bestPeer, bestDist = nil, 99999
-                            for _, pr in ipairs(peersInSameMap) do
-                                local dx = (pr.x or 0) - sloc.X
-                                local dy = (pr.y or 0) - sloc.Y
-                                local dz = ((pr.z or 0) + 90.0) - sloc.Z
-                                local d3 = math.sqrt(dx*dx + dy*dy + dz*dz)
-                                if d3 < bestDist then bestDist = d3; bestPeer = pr end
-                            end
-                            -- If a remote friend is within 12.5m of Neighbor AND closer than Authority (or inside Neighbor house area x > -4600):
-                            if bestPeer and bestDist < 1250.0 and (bestDist + 140.0 < myDist or (bestPeer.x or -9999) > -4600.0) then
-                                local ctrl = s:GetController()
-                                if isValidObj(ctrl) then
-                                    local targetPt = { X = bestPeer.x, Y = bestPeer.y, Z = (bestPeer.z or 0) + 85.0 }
-                                    pcall(function() ctrl:K2_SetFocalPoint(targetPt) end)
-                                    pcall(function() ctrl:MoveToLocation(targetPt, 40.0, true, true, false, true, nil, true) end)
-                                    pcall(function()
-                                        if isValidObj(s.CharacterMovement) then
-                                            s.CharacterMovement.MaxWalkSpeed = (bestDist < 900.0) and 495.0 or 360.0
-                                        end
-                                    end)
-                                end
-                                -- If Authority's AI Neighbor physically reaches the remote friend -> REAL CATCH!
-                                local dz2 = math.abs(((bestPeer.z or 0) + 85.0) - sloc.Z)
-                                if bestDist <= catchRadCm and dz2 <= 135.0 and (now - lastAiCatchAt) >= 6.0 then
-                                    lastAiCatchAt = now
-                                    ipc.sendEvent("AICATCH:" .. cleanKey(bestPeer.oid or bestPeer.id) .. ":" .. cleanKey(bestPeer.name))
-                                end
-                            end
-                        end
-                    end)
+                if aiMode == "SMART" then
+                    takeOverSosed(s, "AUTH")
+                    tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiCatch)
+                else
+                    -- NORMAL vanilla fallback mode
+                    if sosedTakeover ~= "NONE" then M.restoreLocalSosedAI() end
                 end
 
-                -- Authority broadcasts live AI Neighbor at 20 Hz when moving (4 Hz when idle) with velocity for ZERO-lag guest sync!
+                -- Authority broadcasts live Neighbor position + velocity + AI state + animCode + targetShort at 20 Hz!
                 if now - lastSosedSend >= sosedSendInt then
                     pcall(function()
                         local loc = s:K2_GetActorLocation()
@@ -1716,60 +2364,63 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
                         local vx, vy = vel and (vel.X or 0) or 0, vel and (vel.Y or 0) or 0
                         local spd = math.sqrt(vx*vx + vy*vy)
                         if loc and rot then
-                            local moved = (math.abs(loc.X - lastSosedSentX) > 4.0) or (math.abs(loc.Y - lastSosedSentY) > 4.0) or (math.abs(rot.Yaw - lastSosedSentYaw) > 2.5) or (spd > 15.0)
-                            if moved or (now - lastSosedSend >= 0.25) then
+                            local st = (aiMode == "SMART") and (bodkaAi.state or 0) or (tonumber(s:GetState()) or 0)
+                            local ac = (aiMode == "SMART") and (bodkaAi.animCode or 0) or ((spd < 28) and 0 or ((spd < 275) and 1 or 2))
+                            local tg = (aiMode == "SMART" and bodkaAi.targetShort and bodkaAi.targetShort ~= "") and bodkaAi.targetShort or "-"
+                            local changed = (math.abs(loc.X - lastSosedSentX) > 3.5)
+                                or (math.abs(loc.Y - lastSosedSentY) > 3.5)
+                                or (math.abs(rot.Yaw - lastSosedSentYaw) > 2.2)
+                                or (st ~= lastSosedSentSt)
+                                or (ac ~= lastSosedSentAnim)
+                                or (spd > 15.0)
+                            if changed or (now - lastSosedSend >= 0.22) then
                                 lastSosedSend = now
                                 lastSosedSentX, lastSosedSentY, lastSosedSentYaw = loc.X, loc.Y, rot.Yaw
-                                local st = 0
-                                pcall(function() st = tonumber(s:GetState()) or 0 end)
-                                ipc.sendEvent(string.format("NGH:%.1f:%.1f:%.1f:%.1f:%.0f:%.0f:%.0f:%d",
-                                    loc.X, loc.Y, loc.Z, rot.Yaw, vx, vy, spd, st))
+                                lastSosedSentSt, lastSosedSentAnim = st, ac
+                                ipc.sendEvent(string.format("NGH:%.1f:%.1f:%.1f:%.1f:%.0f:%.0f:%.0f:%d:%d:%s",
+                                    loc.X, loc.Y, loc.Z, rot.Yaw, vx, vy, spd, st, ac, tg))
                             end
                         end
                     end)
                 end
-            elseif sosedTarget and (now - sosedTarget.t) < 2.5 then
-                -- Guest stops local AI (and re-asserts every 1.2s so Blueprint Sight never wakes up local AI!)
-                if (not sosedAiStopped) or (now - lastGuestAiStopAt >= 1.2) then
+            else
+                -- Guest: lock ASosed into zero-jitter 20Hz puppet mode (re-assert every 1.2s!)
+                if sosedTakeover ~= "GUEST" or (now - lastGuestAiStopAt >= 1.2) then
                     lastGuestAiStopAt = now
-                    stopLocalSosedAI(s)
+                    takeOverSosed(s, "GUEST")
+                    pcall(function() s:SetActorTickEnabled(false); s:SetFreeze(true) end)
                 end
-                pcall(function()
-                    local loc = s:K2_GetActorLocation()
-                    local rot = s:K2_GetActorRotation()
-                    if loc and rot then
-                        local age = math.min(math.max(now - sosedTarget.t, 0.0), 0.14)
-                        local tx = sosedTarget.x + (sosedTarget.vx or 0) * age
-                        local ty = sosedTarget.y + (sosedTarget.vy or 0) * age
-                        local tz = sosedTarget.z
-                        local k = 1.0 - math.exp(-(dt or 0.033) * 20.0)
-                        local dist = math.sqrt((tx - loc.X)^2 + (ty - loc.Y)^2 + (tz - loc.Z)^2)
-                        local a = (dist > 450.0) and 1.0 or k
-                        local nx = loc.X + (tx - loc.X) * a
-                        local ny = loc.Y + (ty - loc.Y) * a
-                        local nz = loc.Z + (tz - loc.Z) * a
-                        local dy = (((sosedTarget.yaw - rot.Yaw + 180.0) % 360.0) - 180.0)
-                        local hit = {}
-                        s:K2_SetActorLocationAndRotation(
-                            { X = nx, Y = ny, Z = nz },
-                            { Pitch = 0.0, Yaw = rot.Yaw + dy * a, Roll = 0.0 },
-                            false, hit, true
-                        )
-                        -- Drive real Neighbor walk/run/idle animation on Guest!
-                        local mesh = s.Mesh
-                        if isValidObj(mesh) then
-                            local sp = sosedTarget.spd or 0
-                            local wantA = (sp < 28.0) and SOSED_ANIMS.idle or ((sp < 275.0) and SOSED_ANIMS.walk or SOSED_ANIMS.run)
-                            if wantA ~= sosedAnimPath then
-                                sosedAnimPath = wantA
-                                local asset = M.loadAsset(wantA)
-                                if asset then pcall(function() mesh:PlayAnimation(asset, true) end) end
+                if sosedTarget and (now - sosedTarget.t) < 4.0 then
+                    pcall(function()
+                        local loc = s:K2_GetActorLocation()
+                        local rot = s:K2_GetActorRotation()
+                        if loc and rot then
+                            local age = math.min(math.max(now - sosedTarget.t, 0.0), 0.12)
+                            local tx = sosedTarget.x + (sosedTarget.vx or 0) * age
+                            local ty = sosedTarget.y + (sosedTarget.vy or 0) * age
+                            local tz = sosedTarget.z
+                            local k = 1.0 - math.exp(-(dt or 0.033) * 22.0)
+                            local dist = math.sqrt((tx - loc.X)^2 + (ty - loc.Y)^2 + (tz - loc.Z)^2)
+                            local a = (dist > 480.0) and 1.0 or k
+                            local nx = loc.X + (tx - loc.X) * a
+                            local ny = loc.Y + (ty - loc.Y) * a
+                            local nz = loc.Z + (tz - loc.Z) * a
+                            local dy = (((sosedTarget.yaw - rot.Yaw + 180.0) % 360.0) - 180.0)
+                            local hit = {}
+                            s:K2_SetActorLocationAndRotation(
+                                { X = nx, Y = ny, Z = nz },
+                                { Pitch = 0.0, Yaw = rot.Yaw + dy * a, Roll = 0.0 },
+                                false, hit, true
+                            )
+                            local ac = sosedTarget.anim
+                            if ac == nil then
+                                local sp = sosedTarget.spd or 0
+                                ac = (sp < 28.0) and 0 or ((sp < 275.0) and 1 or 2)
                             end
-                            local rate = (sp < 28.0) and 1.0 or ((sp < 275.0) and math.max(0.8, math.min(1.4, sp / 170.0)) or math.max(0.9, math.min(1.5, sp / 380.0)))
-                            pcall(function() mesh:SetPlayRate(rate) end)
+                            driveSosedAnim(s, ac, sosedTarget.spd or 0)
                         end
-                    end
-                end)
+                    end)
+                end
             end
         end
     end

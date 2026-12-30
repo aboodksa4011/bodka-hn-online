@@ -73,6 +73,9 @@ local gameState = {
     inAct            = false,
     distToThreat     = 9999,
     distToAiNeighbor = 9999,
+    aiState          = 0,
+    aiTargetIsMe     = false,
+    aiTargetName     = "",
     senseActiveUntil = 0,
     senseCdUntil     = 0,
     rageActiveUntil  = 0,
@@ -484,9 +487,14 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     end
 
                 elseif payload:sub(1, 4) == "NGH:" and (not isAuthority) and gameState.mode == "COOP" then
-                    local x, y, z, yaw, vx, vy, spd, st = payload:match("^NGH:([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):(%d+)")
+                    local x, y, z, yaw, vx, vy, spd, st, ac, tg = payload:match("^NGH:([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):(%d+):(%d+):([^:]+)")
                     if x and y and z and yaw then
-                        puppet.onNeighborSync(tonumber(x), tonumber(y), tonumber(z), tonumber(yaw), tonumber(vx), tonumber(vy), tonumber(spd), tonumber(st))
+                        puppet.onNeighborSync(tonumber(x), tonumber(y), tonumber(z), tonumber(yaw), tonumber(vx), tonumber(vy), tonumber(spd), tonumber(st), tonumber(ac), tg)
+                    else
+                        local x2, y2, z2, yaw2, vx2, vy2, spd2, st2 = payload:match("^NGH:([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):(%d+)")
+                        if x2 and y2 and z2 and yaw2 then
+                            puppet.onNeighborSync(tonumber(x2), tonumber(y2), tonumber(z2), tonumber(yaw2), tonumber(vx2), tonumber(vy2), tonumber(spd2), tonumber(st2))
+                        end
                     end
 
                 elseif payload:sub(1, 8) == "AICATCH:" and gameState.mode == "COOP" then
@@ -508,7 +516,14 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
 
                 elseif payload:sub(1, 3) == "WN:" then
                     local wn, wcr, wbr = payload:match("^WN:([^:]+):(%d+):(%d+)")
-                    if wn and wcr then puppet.onWindowSync(wn, tonumber(wcr), tonumber(wbr)) end
+                    if wn and wcr then
+                        puppet.onWindowSync(wn, tonumber(wcr), tonumber(wbr))
+                        if isAuthority and gameState.mode == "COOP" and tonumber(wcr) == 1 then
+                            for _, pr in ipairs(lastNetState and lastNetState.peers or {}) do
+                                if pr.name == sender then puppet.notifyNeighborNoise(pr.x, pr.y, pr.z, 2); break end
+                            end
+                        end
+                    end
 
                 elseif payload:sub(1, 3) == "TM:" then
                     local tn, tst = payload:match("^TM:([^:]+):(%d+)")
@@ -766,6 +781,9 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     local nx, ny, nz = payload:match("^HACK_TP_NGH:([%-%.%d]+):([%-%.%d]+):([%-%.%d]+)")
                     if nx and ny and nz and isPlayableAct then
                         puppet.hackTeleportNeighborTo(tonumber(nx), tonumber(ny), tonumber(nz))
+                        if isAuthority then
+                            puppet.notifyNeighborNoise(tonumber(nx), tonumber(ny), tonumber(nz), 2)
+                        end
                         ui.toast("الجار نزل فجأة قدامكم!!", 2.5)
                     end
 
@@ -1419,8 +1437,11 @@ local function tickGameThread()
                 end
                 if tx then
                     puppet.hackTeleportNeighborTo(tx, ty, tz)
+                    if tgt then
+                        puppet.forceNeighborChaseTarget(tgt.oid or tgt.id, tgt.name, tx, ty, tz)
+                    end
                     ipc.sendEvent(string.format("HACK_TP_NGH:%.1f:%.1f:%.1f", tx, ty, tz))
-                    ui.toast("[HACK] تم رمي الجار فوق رأس أخوياك!!", 2.2)
+                    ui.toast("[HACK] تم رمي الجار فوق رأس أخوياك وتوجيهه يطاردهم!!", 2.5)
                 end
             elseif actId == "FREEZE" then
                 hackState.frozenOthers = not hackState.frozenOthers
@@ -1580,16 +1601,83 @@ local function tickGameThread()
     end
     pingMarkers = keptPings
 
-    -- Sync Neighbor AI (20Hz + Smart 2-Player AI / Normal / OFF Free-Roam!) / PvP Safe Park + Doors + Windows + Tumblers + Locks + Cutscenes + Held/Thrown Items!
-    if inRoom and isPlayableAct and hasPlayer and (isPvpLike() or cfg.aiMode == "OFF" or #peersInSameMap > 0) then
+    -- BODKA OMNI-NEIGHBOR AI v4.0 + World Sync (Runs smoothly in ANY active Co-op/PvP room — 100% Unified Multi-Player Brain!)
+    if inRoom and isPlayableAct and hasPlayer then
+        local allPlayers = {
+            {
+                oid     = prof.oid,
+                name    = (prof.name ~= "" and prof.name or "أنت"),
+                x       = myPose.x,
+                y       = myPose.y,
+                z       = myPose.z,
+                yaw     = myPose.yaw,
+                spd     = myPose.spd,
+                crouch  = myPose.crouch,
+                actor   = puppet.localPlayer(),
+                isLocal = true,
+                god     = (hackState.active and hackState.god) or (caughtReleaseAt > 0) or (now < pvpGraceUntil),
+            },
+        }
+        for _, peer in ipairs(peersInSameMap) do
+            local ent = remotePuppets[peer.id]
+            allPlayers[#allPlayers + 1] = {
+                oid     = peer.oid or peer.id,
+                name    = peer.name,
+                x       = peer.x,
+                y       = peer.y,
+                z       = peer.z,
+                yaw     = peer.yaw,
+                spd     = peer.spd,
+                crouch  = peer.crouch,
+                actor   = (ent and ent.puppet and ent.puppet:isAlive()) and ent.puppet.body or nil,
+                isLocal = false,
+                god     = false,
+            }
+        end
+
         puppet.tickWorldSync(gameState.isAuthority, isPvpLike(), prof.oid, dt, peersInSameMap, {
             aiMode        = cfg.aiMode,
             syncLevel     = cfg.syncLevel,
             catchRadiusCm = cfg.catchDist,
+            allPlayers    = allPlayers,
+            onAiCatch     = function(victim)
+                if not victim then return end
+                local vOid = ipc.shortOid(victim.oid or "")
+                local vNm  = tostring(victim.name or "Player"):gsub("[:|;,%^]", " ")
+                if victim.isLocal then
+                    if not (hackState.active and hackState.god) and caughtReleaseAt == 0 then
+                        caughtReleaseAt = now + 2.8
+                        pvpGraceUntil = now + 8.0
+                        puppet.triggerLocalCaught(puppet.getSosedLocation())
+                        ui.banner("😱 مسكك الجار!\nجاري إعادتك لبداية الماب...", true, 2.8)
+                        ipc.sendEvent("AICATCH:" .. vOid .. ":" .. vNm)
+                    end
+                else
+                    ui.toast("😱 الجار مسك خويك " .. vNm .. "!", 4.0)
+                    ipc.sendEvent("AICATCH:" .. vOid .. ":" .. vNm)
+                end
+            end,
         })
+
+        -- Live HUD AI status (works identically on Authority & Guest!)
+        local aiHud = puppet.getNeighborAiHudState()
+        gameState.aiState = aiHud.state or 0
+        gameState.aiTargetIsMe = (aiHud.targetShort ~= "-" and ipc.oidMatch(aiHud.targetShort, prof.oid))
+        gameState.aiTargetName = aiHud.targetName or ""
+        if gameState.aiTargetName == "" and aiHud.targetShort ~= "-" then
+            for _, peer in ipairs(peersInSameMap) do
+                if ipc.oidMatch(peer.oid or peer.id, aiHud.targetShort) then
+                    gameState.aiTargetName = peer.name
+                    break
+                end
+            end
+        end
     elseif isPlayableAct and (not isPvpLike()) and cfg.aiMode ~= "OFF" then
-        -- Restore local AI Neighbor cleanly if friends left / returned solo!
+        -- Restore vanilla AI cleanly when completely offline solo!
         puppet.restoreLocalSosedAI()
+        gameState.aiState = 0
+        gameState.aiTargetIsMe = false
+        gameState.aiTargetName = ""
     end
 
     -- If Hacker ESP is ON, also add AI Neighbor live 3D tracker through walls!

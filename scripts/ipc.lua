@@ -172,7 +172,7 @@ function M.oidMatch(a, b)
     return false
 end
 
-M.MOD_VERSION = "3.5.0"
+M.MOD_VERSION = "4.0.0"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)

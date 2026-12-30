@@ -1106,25 +1106,6 @@ function M.applyLiveTuning(str)
     return applied
 end
 
-function M.getDiagStats()
-    local sl = M.getSosedLocation()
-    local nDoors, nObjs = 0, 0
-    for _ in pairs(doorCache) do nDoors = nDoors + 1 end
-    nObjs = #flatKeys
-    return {
-        nghX   = sl and math.floor(sl.x) or 0,
-        nghY   = sl and math.floor(sl.y) or 0,
-        nghZ   = sl and math.floor(sl.z) or 0,
-        nghSpd = math.floor(bodkaAi.lastSpd or 0),
-        nghSt  = bodkaAi.state or 0,
-        stuck  = bodkaAi.stuckStrikes or 0,
-        navOk  = bodkaAi.navOk or 0,
-        mode   = sosedTakeover,
-        doors  = nDoors,
-        objs   = nObjs,
-    }
-end
-
 local function resetBodkaAi()
     bodkaAi.state           = AI_PATROL
     bodkaAi.animCode        = 0
@@ -1161,6 +1142,28 @@ local flatCache       = nil -- lazy indexed on first OBJ sync (fname -> fa)
 local flatKeys        = {}  -- ordered keys for lightweight round-robin object tracker
 local flatPosTrack    = {}  -- fname -> { x, y, z, quietUntil }
 local flatScanCursor  = 0
+
+function M.getDiagStats()
+    local okS, sl = pcall(function() return M.getSosedLocation() end)
+    if not okS then sl = nil end
+    local nDoors = 0
+    if type(doorCache) == "table" then
+        for _ in pairs(doorCache) do nDoors = nDoors + 1 end
+    end
+    local nObjs = (type(flatKeys) == "table") and #flatKeys or 0
+    return {
+        nghX   = sl and math.floor(sl.x) or 0,
+        nghY   = sl and math.floor(sl.y) or 0,
+        nghZ   = sl and math.floor(sl.z) or 0,
+        nghSpd = math.floor(bodkaAi.lastSpd or 0),
+        nghSt  = bodkaAi.state or 0,
+        stuck  = bodkaAi.stuckStrikes or 0,
+        navOk  = bodkaAi.navOk or 0,
+        mode   = sosedTakeover,
+        doors  = nDoors,
+        objs   = nObjs,
+    }
+end
 
 local lastDoorPoll    = 0
 local lastWorldPoll   = 0

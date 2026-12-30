@@ -112,11 +112,12 @@ local function tickGameThread()
     local dt = math.min(math.max(now - lastTickTime, 0.005), 0.25)
     lastTickTime = now
 
-    -- Detect world / level transition cleanly
+    -- Detect world / level transition cleanly (close stale menus & reset caches so controls NEVER get stuck!)
     local curWorld = puppet.getWorldName()
     if curWorld ~= lastWorldName then
         ipc.log("World changed: '" .. lastWorldName .. "' -> '" .. curWorld .. "'")
         lastWorldName = curWorld
+        ui.onWorldChanged()
         clearAllPuppets()
     end
 

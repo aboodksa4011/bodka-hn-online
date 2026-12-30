@@ -103,7 +103,7 @@ function M.gameplayStatics()
 end
 
 -- Zero-overhead cached PlayerController (never scans GUObjectArray every frame!)
-function M.getPlayerController()
+function M.getPlayerController(forceNow)
     if isValidObj(cachedPC) then
         local ok, pl = pcall(function() return cachedPC.Player end)
         if ok and isValidObj(pl) then
@@ -111,7 +111,7 @@ function M.getPlayerController()
         end
     end
     local now = os.clock()
-    if now - lastPCScan < 0.5 then return nil end
+    if (not forceNow) and (now - lastPCScan < 0.45) then return nil end
     lastPCScan = now
     cachedPC = nil
     cachedWorld = nil
@@ -131,9 +131,9 @@ function M.getPlayerController()
     return nil
 end
 
-function M.getWorld()
+function M.getWorld(forceNow)
     if isValidObj(cachedWorld) then return cachedWorld end
-    local pc = M.getPlayerController()
+    local pc = M.getPlayerController(forceNow)
     if not pc then return nil end
     local ok, w = pcall(function() return pc:GetWorld() end)
     if ok and isValidObj(w) then

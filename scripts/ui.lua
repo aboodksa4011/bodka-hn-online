@@ -52,24 +52,38 @@ end
 
 -- Create a standalone LevelSequenceBurnIn UserWidget overlay with a root CanvasPanel
 local function createOverlay(zOrder)
-    local w = puppet.getWorld()
-    local pc = puppet.getPlayerController()
+    local w = puppet.getWorld(true)
+    local pc = puppet.getPlayerController(true)
     local wbl = puppet.loadAsset("/Script/UMG.Default__WidgetBlueprintLibrary")
     local cls = StaticFindObject("/Script/LevelSequence.LevelSequenceBurnIn")
-    if not w or not pc or not wbl or not cls or not cls:IsValid() then return nil end
+    if not w or not pc or not wbl or not cls or not cls:IsValid() then
+        ipc.log(string.format("createOverlay skipped: w=%s pc=%s wbl=%s cls=%s",
+            tostring(w ~= nil), tostring(pc ~= nil), tostring(wbl ~= nil), tostring(cls and cls:IsValid())))
+        return nil
+    end
 
     local ok, widget = pcall(function() return wbl:Create(w, cls, pc) end)
-    if not ok or not widget or not widget:IsValid() then return nil end
+    if not ok or not widget or not widget:IsValid() then
+        ipc.log("createOverlay WidgetBlueprintLibrary:Create failed: " .. tostring(widget))
+        return nil
+    end
 
     local okT, tree = pcall(function() return widget.WidgetTree end)
-    if not okT or not tree or not tree:IsValid() then return nil end
+    if not okT or not tree or not tree:IsValid() then
+        ipc.log("createOverlay missing WidgetTree")
+        return nil
+    end
 
     local canvas = makeWidgetObj(tree, "/Script/UMG.CanvasPanel")
-    if not canvas then return nil end
+    if not canvas then
+        ipc.log("createOverlay failed spawning CanvasPanel")
+        return nil
+    end
 
     pcall(function()
         tree.RootWidget = canvas
         widget:AddToViewport(zOrder or 50)
+        widget:SetVisibility(0)
     end)
 
     return { widget = widget, tree = tree, canvas = canvas, worldAddr = objAddr(w) }
@@ -560,8 +574,9 @@ function M.isOpen()
     return menuOpen
 end
 
+-- NEVER trap keyboard input unless the overlay widget is genuinely alive & visible on screen!
 function M.keyMode()
-    if menuOpen then return 2 end
+    if menuOpen and isOverlayAlive(menuOv) then return 2 end
     return 0
 end
 
@@ -607,19 +622,19 @@ end
 local function ensureMenuOverlay()
     if isOverlayAlive(menuOv) then
         pcall(function()
-            if not menuOv.widget:IsInViewport() then menuOv.widget:AddToViewport(80) end
+            if not menuOv.widget:IsInViewport() then menuOv.widget:AddToViewport(90) end
             menuOv.widget:SetVisibility(0) -- Visible
         end)
         return menuOv
     end
-    menuOv = createOverlay(80)
+    menuOv = createOverlay(90)
     return menuOv
 end
 
--- Build the current Online screen in 100% Hello Neighbor painterly style!
+-- Build the current Online screen in 100% responsive, zero-overlap Hello Neighbor painterly style!
 local function rebuildScreen(netState, prof)
     local ov = ensureMenuOverlay()
-    if not ov then return end
+    if not ov then return false end
     ensureLookAssets()
 
     pcall(function() ov.canvas:ClearChildren() end)
@@ -631,36 +646,38 @@ local function rebuildScreen(netState, prof)
 
     -- Subtle atmospheric dark scrim behind our Hello Neighbor panel
     local blackTex = puppet.loadAsset("/Game/Objects/Textures/Base_Clear_Black.Base_Clear_Black") or Look.texBack2
-    addImage(tree, canvas, blackTex, 0, 0, vw, vh, { R = 0.0, G = 0.0, B = 0.0, A = 0.45 })
+    addImage(tree, canvas, blackTex, 0, 0, vw, vh, { R = 0.0, G = 0.0, B = 0.0, A = 0.48 })
 
-    local leftX = math.floor(80 * u)
-    local panelW = math.floor(580 * u)
-    local topY = math.floor(130 * u)
-    local rowH = math.floor(52 * u)
-    local rowGap = math.floor(62 * u)
-    local titleFont = math.floor(28 * u)
-    local btnFont = math.floor(22 * u)
-    local smallFont = math.floor(17 * u)
+    -- Responsive geometry that NEVER overflows or collides at 720p, 1080p, 1440p, 4K, or 4:3/16:10!
+    local leftX = math.floor(55 * u)
+    local panelW = math.min(math.floor(650 * u), math.floor(vw * 0.48))
+    local topY = math.floor(95 * u)
+    local rowH = math.floor(46 * u)
+    local rowGap = math.floor(54 * u)
+    local titleFont = math.floor(24 * u)
+    local btnFont = math.floor(19 * u)
+    local smallFont = math.floor(15 * u)
 
     local function drawFrame(y, h, titleStr)
+        local maxH = math.max(math.floor(240 * u), math.min(h, vh - y - math.floor(35 * u)))
         -- Slanted dark painterly Back1 frame (native Hello Neighbor palette!)
-        addImage(tree, canvas, Look.texBack1, leftX, y - math.floor(24 * u), panelW, h + math.floor(40 * u), PANEL_TINT)
+        addImage(tree, canvas, Look.texBack1, leftX, y - math.floor(20 * u), panelW, maxH + math.floor(36 * u), PANEL_TINT)
         -- White hand-painted title ribbon BackText_1
-        addImage(tree, canvas, Look.texBackText, leftX - math.floor(40 * u), y, panelW + math.floor(60 * u), math.floor(54 * u), WHITE)
+        addImage(tree, canvas, Look.texBackText, leftX - math.floor(32 * u), y, panelW + math.floor(52 * u), math.floor(50 * u), WHITE)
         local t = makeText(tree, titleStr, titleFont, BLACK)
-        if t then addToCanvas(canvas, t, leftX + math.floor(26 * u), y + math.floor(8 * u)) end
+        if t then addToCanvas(canvas, t, leftX + math.floor(22 * u), y + math.floor(8 * u)) end
     end
 
     local function addRow(y, labelStr, act, arg, enabled)
         local en = (enabled ~= false)
-        local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(38 * u), y, panelW - math.floor(76 * u), rowH, labelStr, btnFont, en)
+        local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y, panelW - math.floor(68 * u), rowH, labelStr, btnFont, en)
         if btn then
-            buttons[#buttons + 1] = { btn = btn, tb = tb, bgImg = bgImg, act = act, arg = arg, enabled = en, wasPressed = false }
+            buttons[#buttons + 1] = { btn = btn, tb = tb, bgImg = bgImg, label = labelStr, act = act, arg = arg, enabled = en, wasPressed = false }
         end
     end
 
     local function drawField(y, valueStr, sizePx)
-        local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(38 * u), y, panelW - math.floor(76 * u), math.floor(62 * u), valueStr, sizePx or btnFont, true)
+        local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y, panelW - math.floor(68 * u), math.floor(56 * u), valueStr, sizePx or btnFont, true)
         if btn then
             styleButton(btn, true, true, tb, bgImg)
             pcall(function() btn:SetIsEnabled(false) end)
@@ -676,7 +693,7 @@ local function rebuildScreen(netState, prof)
         end
         if msg ~= "" then
             local t = makeText(tree, msg, smallFont, okC and GREEN or RED)
-            if t then addToCanvas(canvas, t, leftX + math.floor(42 * u), y) end
+            if t then addToCanvas(canvas, t, leftX + math.floor(38 * u), y) end
         end
     end
 
@@ -684,56 +701,64 @@ local function rebuildScreen(netState, prof)
     local st = netState and netState.status or "IDLE"
 
     if screen == "NAME" then
-        drawFrame(topY + math.floor(140 * u), math.floor(370 * u), "BODKA ONLINE  |  اسم اللاعب")
+        local fy = topY + math.floor(110 * u)
+        drawFrame(fy, math.floor(360 * u), "BODKA ONLINE  |  اسم اللاعب")
         local sub = makeText(tree, "اكتب اسمك اللي بيظهر فوق راسك لأخوياك:", smallFont, WHITE)
-        if sub then addToCanvas(canvas, sub, leftX + math.floor(42 * u), topY + math.floor(215 * u)) end
-        drawField(topY + math.floor(252 * u), (typedText ~= "" and typedText or "") .. "_", math.floor(26 * u))
-        addRow(topY + math.floor(340 * u), "تأكيد الاسم  (CONFIRM)", "SAVE_NAME", nil, typedText:gsub("%s+", "") ~= "")
-        addRow(topY + math.floor(340 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
-        drawNote(topY + math.floor(480 * u))
+        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(70 * u)) end
+        drawField(fy + math.floor(104 * u), (typedText ~= "" and typedText or "") .. "_", math.floor(24 * u))
+        addRow(fy + math.floor(182 * u), "تأكيد الاسم  (CONFIRM)", "SAVE_NAME", nil, typedText:gsub("%s+", "") ~= "")
+        addRow(fy + math.floor(182 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
+        drawNote(fy + math.floor(300 * u))
 
     elseif screen == "HOME" then
-        drawFrame(topY + math.floor(20 * u), math.floor(610 * u), "BODKA ONLINE  v" .. ipc.MOD_VERSION .. "  —  طور الأونلاين")
-        local sub = makeText(tree, "سحابة BODKA Edge · تحديث تلقائي 24/7 · زر الفتح: M أو F8", smallFont, GOLD)
-        if sub then addToCanvas(canvas, sub, leftX + math.floor(42 * u), topY + math.floor(90 * u)) end
+        local fy = topY + math.floor(30 * u)
+        local frameH = math.floor(118 * u) + 7 * rowGap + math.floor(46 * u)
+        drawFrame(fy, frameH, "BODKA ONLINE v" .. ipc.MOD_VERSION .. "  —  أونلاين")
+        local sub = makeText(tree, "سحابة BODKA Edge · تحديث تلقائي · زر القائمة: M أو F8", smallFont, GOLD)
+        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
 
-        local y0 = topY + math.floor(132 * u)
+        local y0 = fy + math.floor(104 * u)
         addRow(y0 + 0 * rowGap, "سيرفر BODKA العام  (BDK-N5BN)", "JOIN_PUBLIC", nil, true)
-        addRow(y0 + 1 * rowGap, "إنشاء غرفة خاصة مع أخوياك  (HOST)", "HOST_ROOM", nil, true)
-        addRow(y0 + 2 * rowGap, "دخول بكود غرفة  (JOIN BY CODE)", "OPEN_JOIN", nil, true)
-        addRow(y0 + 3 * rowGap, "اختيار الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true)
-        addRow(y0 + 4 * rowGap, "تغيير الاسم: " .. (prof.name ~= "" and prof.name or "Player"), "OPEN_NAME", nil, true)
-        addRow(y0 + 5 * rowGap, "فحص التحديثات التلقائي  (CHECK UPDATE)", "CHECK_UPDATE", nil, true)
+        addRow(y0 + 1 * rowGap, "إنشاء غرفة خاصة  (HOST)", "HOST_ROOM", nil, true)
+        addRow(y0 + 2 * rowGap, "دخول بكود غرفة  (JOIN CODE)", "OPEN_JOIN", nil, true)
+        addRow(y0 + 3 * rowGap, "الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true)
+        addRow(y0 + 4 * rowGap, "الاسم: " .. (prof.name ~= "" and prof.name or "Player"), "OPEN_NAME", nil, true)
+        addRow(y0 + 5 * rowGap, "فحص التحديثات  (UPDATE)", "CHECK_UPDATE", nil, true)
         addRow(y0 + 6 * rowGap, "إغلاق القائمة  (ESC)", "CLOSE", nil, true)
         drawNote(y0 + 7 * rowGap + math.floor(8 * u))
 
     elseif screen == "JOIN" then
-        drawFrame(topY + math.floor(120 * u), math.floor(410 * u), "دخول بكود الغرفة  (JOIN)")
-        local sub = makeText(tree, "اكتب الكود (مثال: N5BN أو BDK-N5BN) أو الصقه بـ Ctrl+V:", smallFont, WHITE)
-        if sub then addToCanvas(canvas, sub, leftX + math.floor(42 * u), topY + math.floor(195 * u)) end
-        drawField(topY + math.floor(235 * u), (typedText ~= "" and typedText or "BDK-____"), math.floor(30 * u))
+        local fy = topY + math.floor(100 * u)
+        drawFrame(fy, math.floor(380 * u), "دخول بكود الغرفة  (JOIN)")
+        local sub = makeText(tree, "اكتب الكود (مثال N5BN) أو الصقه بـ Ctrl+V:", smallFont, WHITE)
+        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(70 * u)) end
+        drawField(fy + math.floor(104 * u), (typedText ~= "" and typedText or "BDK-____"), math.floor(26 * u))
         local busy = (st == "CONNECTING")
-        addRow(topY + math.floor(325 * u), busy and "جاري الاتصال..." or "دخول الغرفة  (JOIN)", "DO_JOIN", nil, (#typedText >= 4) and (not busy))
-        addRow(topY + math.floor(325 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
-        drawNote(topY + math.floor(465 * u))
+        addRow(fy + math.floor(182 * u), busy and "جاري الاتصال..." or "دخول الغرفة  (JOIN)", "DO_JOIN", nil, (#typedText >= 4) and (not busy))
+        addRow(fy + math.floor(182 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
+        drawNote(fy + math.floor(304 * u))
 
     elseif screen == "STAGE" then
-        drawFrame(topY + math.floor(60 * u), math.floor(480 * u), "اختيار الأكت  (SELECT ACT)")
-        local y0 = topY + math.floor(145 * u)
+        local fy = topY + math.floor(40 * u)
+        local frameH = math.floor(105 * u) + (#puppet.STAGES + 1) * rowGap + math.floor(35 * u)
+        drawFrame(fy, frameH, "اختيار الأكت  (SELECT ACT)")
+        local y0 = fy + math.floor(86 * u)
         for idx, stg in ipairs(puppet.STAGES) do
-            local mark = (idx == selectedStageIdx) and " ★" or ""
+            local mark = (idx == selectedStageIdx) and "  ★" or ""
             addRow(y0 + (idx - 1) * rowGap, stg.nameAr .. mark, "PICK_STAGE", idx, true)
         end
         addRow(y0 + #puppet.STAGES * rowGap, "رجوع للوبي  (BACK)", "GO_LOBBY", nil, true)
 
     elseif screen == "CHAR" then
-        drawFrame(topY + math.floor(80 * u), math.floor(430 * u), "اختيار الشخصية  (CHARACTER)")
+        local fy = topY + math.floor(60 * u)
+        local frameH = math.floor(125 * u) + (puppet.CHAR_COUNT + 1) * rowGap + math.floor(35 * u)
+        drawFrame(fy, frameH, "اختيار الشخصية  (CHARACTER)")
         local sub = makeText(tree, "شكلك اللي يشوفونه أخوياك داخل اللعب:", smallFont, GOLD)
-        if sub then addToCanvas(canvas, sub, leftX + math.floor(42 * u), topY + math.floor(150 * u)) end
-        local y0 = topY + math.floor(190 * u)
+        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
+        local y0 = fy + math.floor(104 * u)
         for cid = 0, puppet.CHAR_COUNT - 1 do
             local ch = puppet.CHARS[cid]
-            local nowMark = (cid == prof.charId) and "  (الحالية)" or ""
+            local nowMark = (cid == prof.charId) and "  ✓" or ""
             addRow(y0 + cid * rowGap, ch.nameAr .. nowMark, "PICK_CHAR", cid, true)
         end
         addRow(y0 + puppet.CHAR_COUNT * rowGap, "رجوع  (BACK)", connected and "GO_LOBBY" or "GO_HOME", nil, true)
@@ -746,87 +771,85 @@ local function rebuildScreen(netState, prof)
         local peers = (netState and netState.peers) or {}
         local stg = puppet.STAGES[selectedStageIdx] or puppet.STAGES[1]
 
-        drawFrame(topY, math.floor(720 * u), isHost and "لوبي المضيف  (YOUR LOBBY)" or "لوبي الأونلاين  (BODKA LOBBY)")
+        local totalRows = (#peers > 0) and 8 or 7
+        local fy = math.floor(70 * u)
+        local y0 = fy + math.floor(168 * u)
+        local frameH = (y0 - fy) + totalRows * rowGap + math.floor(42 * u)
+        drawFrame(fy, frameH, isHost and "لوبي المضيف  (HOST LOBBY)" or "لوبي الأونلاين  (LOBBY)")
 
-        local codeLbl = makeText(tree, "كود الغرفة (اعطه خويك):", smallFont, GREY)
-        if codeLbl then addToCanvas(canvas, codeLbl, leftX + math.floor(42 * u), topY + math.floor(72 * u)) end
-
-        local codeBig = makeText(tree, invCode, math.floor(42 * u), GOLD)
-        if codeBig then addToCanvas(canvas, codeBig, leftX + math.floor(42 * u), topY + math.floor(96 * u)) end
+        local codeLine = makeText(tree, "كود الغرفة:  " .. invCode, math.floor(28 * u), GOLD)
+        if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
 
         local statusLine, statusColor
         if st == "CONNECTING" then
             statusLine, statusColor = "جاري الاتصال بسحابة BODKA Edge...", CYAN
         elseif st == "IN" then
-            statusLine = string.format("متصل ✓  ·  بنق %dms  ·  عقدة %s", pingVal, coloVal)
+            statusLine = string.format("متصل ✓  |  بنق %dms  |  سيرفر %s", pingVal, coloVal)
             statusColor = GREEN
         else
             statusLine, statusColor = "انقطع الاتصال — جاري إعادة المحاولة...", RED
         end
         local stT = makeText(tree, statusLine, smallFont, statusColor)
-        if stT then addToCanvas(canvas, stT, leftX + math.floor(42 * u), topY + math.floor(156 * u)) end
+        if stT then addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(118 * u)) end
 
-        local y0 = topY + math.floor(198 * u)
         local rowI = 0
         if isHost then
             addRow(y0 + rowI * rowGap, "ابدأ اللعب للجميع: " .. stg.nameEn, "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addRow(y0 + rowI * rowGap, "اختيار الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
+            addRow(y0 + rowI * rowGap, "الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
         else
             addRow(y0 + rowI * rowGap, "دخول الأكت الآن: " .. stg.nameEn, "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addRow(y0 + rowI * rowGap, "تغيير الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
+            addRow(y0 + rowI * rowGap, "الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
         end
-        addRow(y0 + rowI * rowGap, "نسخ كود الغرفة  (COPY CODE)", "COPY_CODE", nil, invCode ~= "....."); rowI = rowI + 1
+        addRow(y0 + rowI * rowGap, "نسخ الكود: " .. invCode, "COPY_CODE", nil, invCode ~= "....."); rowI = rowI + 1
         addRow(y0 + rowI * rowGap, "الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true); rowI = rowI + 1
-        addRow(y0 + rowI * rowGap, "اسم خويك خلف الجدران: " .. (prof.showThroughWalls and "مفعّل ✓" or "مطفّي"), "TOGGLE_WALLTAG", nil, true); rowI = rowI + 1
+        addRow(y0 + rowI * rowGap, "الاسم خلف الجدران: " .. (prof.showThroughWalls and "تشغيل ✓" or "إيقاف"), "TOGGLE_WALLTAG", nil, true); rowI = rowI + 1
         if #peers > 0 then
             addRow(y0 + rowI * rowGap, "نقل سريع عند خويك  (F6)", "TP_FRIEND", nil, true); rowI = rowI + 1
         end
-        addRow(y0 + rowI * rowGap, "إغلاق القائمة والعودة للعب  (ESC)", "CLOSE", nil, true); rowI = rowI + 1
+        addRow(y0 + rowI * rowGap, "العودة للعب  (ESC)", "CLOSE", nil, true); rowI = rowI + 1
         addRow(y0 + rowI * rowGap, "مغادرة الغرفة  (LEAVE)", "LEAVE_ROOM", nil, true); rowI = rowI + 1
-        drawNote(y0 + rowI * rowGap + math.floor(8 * u))
+        drawNote(y0 + rowI * rowGap + math.floor(4 * u))
 
-        -- Right-hand Hello Neighbor Back2 Roster Card!
-        local rx = vw - math.floor(560 * u)
-        local rw = math.floor(490 * u)
-        local ry = topY + math.floor(50 * u)
-        local rh = math.floor(540 * u)
+        -- Right-hand Hello Neighbor Back2 Roster Card (guaranteed zero collision with left panel!)
+        local minRx = leftX + panelW + math.floor(44 * u)
+        local rw = math.min(math.floor(510 * u), math.max(math.floor(320 * u), vw - minRx - math.floor(45 * u)))
+        local rx = math.max(minRx, vw - rw - math.floor(55 * u))
+        local ry = fy + math.floor(40 * u)
+        local rh = math.floor(520 * u)
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
 
-        local rTitle = makeText(tree, string.format("اللاعبون في الغرفة  (%d / 8)", #peers + 1), math.floor(24 * u), GOLD)
-        if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(32 * u), ry + math.floor(26 * u)) end
+        local rTitle = makeText(tree, string.format("اللاعبون في الغرفة  (%d / 8)", #peers + 1), math.floor(22 * u), GOLD)
+        if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(28 * u), ry + math.floor(24 * u)) end
 
-        -- Local player row
         local myChar = puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameEn or "NICKY"
-        local meRow = makeText(tree, string.format("★ %s  (%s)  [%s]", prof.name, isHost and "المضيف" or "أنت", myChar), math.floor(20 * u), GREEN)
-        if meRow then addToCanvas(canvas, meRow, rx + math.floor(32 * u), ry + math.floor(76 * u)) end
+        local meRow = makeText(tree, string.format("★ %s  (%s · %s)", prof.name, isHost and "المضيف" or "أنت", myChar), math.floor(18 * u), GREEN)
+        if meRow then addToCanvas(canvas, meRow, rx + math.floor(28 * u), ry + math.floor(70 * u)) end
 
-        -- Remote peers
-        local py = ry + math.floor(118 * u)
+        local py = ry + math.floor(110 * u)
         if #peers == 0 then
             local emptyT = makeText(tree, "بانتظار دخول خويك بالكود " .. invCode .. "...", smallFont, GREY)
-            if emptyT then addToCanvas(canvas, emptyT, rx + math.floor(32 * u), py) end
+            if emptyT then addToCanvas(canvas, emptyT, rx + math.floor(28 * u), py) end
         else
             for idx, pr in ipairs(peers) do
                 if idx > 7 then break end
                 local chN = puppet.CHARS[pr.charId] and puppet.CHARS[pr.charId].nameEn or "NICKY"
-                local line = string.format("● %s  [%s · %dms · %s]", pr.name, chN, pr.ping or 20, pr.mapName ~= "" and pr.mapName or "Menu")
-                local pt = makeText(tree, line, math.floor(19 * u), WHITE)
-                if pt then addToCanvas(canvas, pt, rx + math.floor(32 * u), py + (idx - 1) * math.floor(38 * u)) end
+                local line = string.format("● %s  [%s · %dms]", pr.name, chN, pr.ping or 20)
+                local pt = makeText(tree, line, math.floor(17 * u), WHITE)
+                if pt then addToCanvas(canvas, pt, rx + math.floor(28 * u), py + (idx - 1) * math.floor(34 * u)) end
             end
         end
 
-        -- Controls guide at bottom of right card
-        local guideY = ry + rh - math.floor(132 * u)
+        local guideY = ry + rh - math.floor(126 * u)
         local g1 = makeText(tree, "الاختصارات داخل اللعب:", smallFont, GOLD)
-        local g2 = makeText(tree, "M أو F8 : فتح/إغلاق قائمة BODKA أونلاين", math.floor(15 * u), WHITE)
-        local g3 = makeText(tree, "F6 : انتقال فوري عند خويك", math.floor(15 * u), WHITE)
-        local g4 = makeText(tree, "F7 أو كليك وسط : وضع علامة مكانك لأخوياك", math.floor(15 * u), WHITE)
-        local g5 = makeText(tree, "F9 : إخفاء / إظهار الشريط العلوي", math.floor(15 * u), WHITE)
-        if g1 then addToCanvas(canvas, g1, rx + math.floor(32 * u), guideY) end
-        if g2 then addToCanvas(canvas, g2, rx + math.floor(32 * u), guideY + math.floor(24 * u)) end
-        if g3 then addToCanvas(canvas, g3, rx + math.floor(32 * u), guideY + math.floor(46 * u)) end
-        if g4 then addToCanvas(canvas, g4, rx + math.floor(32 * u), guideY + math.floor(68 * u)) end
-        if g5 then addToCanvas(canvas, g5, rx + math.floor(32 * u), guideY + math.floor(90 * u)) end
+        local g2 = makeText(tree, "M أو F8 : فتح/إغلاق القائمة", math.floor(14 * u), WHITE)
+        local g3 = makeText(tree, "F6 : انتقال فوري عند خويك", math.floor(14 * u), WHITE)
+        local g4 = makeText(tree, "F7 أو كليك وسط : علامة 3D لأخوياك", math.floor(14 * u), WHITE)
+        local g5 = makeText(tree, "F9 : إخفاء / إظهار الشريط العلوي", math.floor(14 * u), WHITE)
+        if g1 then addToCanvas(canvas, g1, rx + math.floor(28 * u), guideY) end
+        if g2 then addToCanvas(canvas, g2, rx + math.floor(28 * u), guideY + math.floor(23 * u)) end
+        if g3 then addToCanvas(canvas, g3, rx + math.floor(28 * u), guideY + math.floor(44 * u)) end
+        if g4 then addToCanvas(canvas, g4, rx + math.floor(28 * u), guideY + math.floor(65 * u)) end
+        if g5 then addToCanvas(canvas, g5, rx + math.floor(28 * u), guideY + math.floor(86 * u)) end
     end
 
     if selIdx < 1 then selIdx = 1 end
@@ -835,6 +858,7 @@ local function rebuildScreen(netState, prof)
         styleButton(b.btn, i == selIdx, b.enabled, b.tb, b.bgImg)
     end
     ipc.log(string.format("Built UI screen=%s buttons=%d viewport=%.0fx%.0f", tostring(screen), #buttons, vw, vh))
+    return true
 end
 
 -- Spinning 3D preview beside the Character screen!
@@ -1115,6 +1139,7 @@ local lastMenuScan = 0
 local lastStyledSel = -1
 local lastInjHover = nil
 local menuCursorForced = false
+local lastToggleAt = 0
 
 function M.tickMenu(netState, prof, callbacks)
     local now = os.clock()
@@ -1127,11 +1152,12 @@ function M.tickMenu(netState, prof, callbacks)
         end
     end
 
-    -- Hide native ScreenMenuPause underneath while our BODKA Online menu is open (zero ghost overlap!)
+    -- Hide native ScreenMenuPause underneath ONLY when our BODKA overlay is genuinely visible on screen!
     if injectedMenu and injectedMenu.widget then
         pcall(function()
             if injectedMenu.widget:IsValid() and injectedMenu.widget.ScreenMenuPause and injectedMenu.widget.ScreenMenuPause:IsValid() then
-                injectedMenu.widget.ScreenMenuPause:SetVisibility(menuOpen and 1 or 4)
+                local hideNat = menuOpen and isOverlayAlive(menuOv)
+                injectedMenu.widget.ScreenMenuPause:SetVisibility(hideNat and 1 or 4)
             end
         end)
     end
@@ -1259,16 +1285,20 @@ function M.tickMenu(netState, prof, callbacks)
 
     for _, tok in ipairs(inputs) do
         if tok == "M_OPEN" then
-            if not menuOpen then
+            if (not menuOpen) and (now - lastToggleAt >= 0.35) then
+                lastToggleAt = now
                 local st = netState and netState.status or "IDLE"
                 M.open((st == "IN" or st == "CONNECTING") and "LOBBY" or nil, prof)
             end
         elseif tok == "F8" then
-            if menuOpen then
-                M.close()
-            else
-                local st = netState and netState.status or "IDLE"
-                M.open((st == "IN" or st == "CONNECTING") and "LOBBY" or nil, prof)
+            if now - lastToggleAt >= 0.35 then
+                lastToggleAt = now
+                if menuOpen then
+                    M.close()
+                else
+                    local st = netState and netState.status or "IDLE"
+                    M.open((st == "IN" or st == "CONNECTING") and "LOBBY" or nil, prof)
+                end
             end
         elseif tok == "F9" and (not menuOpen) then
             M.toggleHud()
@@ -1376,9 +1406,12 @@ function M.tickMenu(netState, prof, callbacks)
     }, "|")
 
     if sig ~= drawnSig or not isOverlayAlive(menuOv) then
-        drawnSig = sig
         lastStyledSel = -1
-        rebuildScreen(netState, prof)
+        if rebuildScreen(netState, prof) then
+            drawnSig = sig
+        else
+            drawnSig = ""
+        end
     end
 
     -- Mouse hover & click detection on every button in our Online menu!
@@ -1409,6 +1442,26 @@ function M.tickMenu(netState, prof, callbacks)
 
     -- Live 3D spinning character preview beside the Character screen
     tickCharPreview(prof)
+end
+
+function M.onWorldChanged()
+    -- Close menu cleanly on map transitions so controls & mouse NEVER stick!
+    menuOpen = false
+    screen = "CLOSED"
+    drawnSig = ""
+    buttons = {}
+    menuOv = nil
+    hudOv = nil
+    hudBarText = nil
+    hudToastBorder = nil
+    hudToastText = nil
+    tagPool = {}
+    injectedMenu = nil
+    cursorForcedByUs = false
+    menuCursorForced = false
+    lastStyledSel = -1
+    lastInjHover = nil
+    destroyPreview()
 end
 
 return M

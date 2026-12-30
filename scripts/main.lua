@@ -684,12 +684,20 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     end
 
                 elseif payload:sub(1, 8) == "AICATCH:" and gameState.mode == "COOP" then
-                    local vOid, vName = payload:match("^AICATCH:([^:]+):(.*)$")
+                    local vOid, vName, nxS, nyS, nzS = payload:match("^AICATCH:([^:]+):([^:]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+)$")
+                    if not vOid then
+                        vOid, vName = payload:match("^AICATCH:([^:]+):(.*)$")
+                    end
+                    local nx, ny, nz = tonumber(nxS), tonumber(nyS), tonumber(nzS)
+                    if nx and ny and nz and puppet.snapNeighborForVisibleCatch then
+                        puppet.snapNeighborForVisibleCatch(nx, ny, nz)
+                    end
                     if ipc.oidMatch(vOid, prof.oid) then
-                        if not (hackState.active and hackState.god) then
+                        if not (hackState.active and hackState.god) and caughtReleaseAt == 0 then
                             caughtReleaseAt = now + 2.8
-                            pvpGraceUntil = now + 7.0
-                            puppet.triggerLocalCaught(puppet.getSosedLocation())
+                            pvpGraceUntil = now + 8.0
+                            local nLoc = (nx and ny and nz) and { x = nx, y = ny, z = nz } or puppet.getSosedLocation()
+                            puppet.triggerLocalCaught(nLoc)
                             ui.banner("😱 مسكك الجار!\nجاري إعادتك لبداية الماب...", true, 2.8)
                         end
                     else
@@ -1204,9 +1212,9 @@ local function tickGameThread()
     if inRoom and (now - lastTlogHbAt) >= 20.0 then
         lastTlogHbAt = now
         local ds = puppet.getDiagStats and puppet.getDiagStats() or {}
-        sendTelemetry("HB", string.format("v=%s w=%s auth=%d peers=%d ngh=%d,%d,spd=%d,st=%d,stk=%d,nav=%d,nat=%d err=%s",
+        sendTelemetry("HB", string.format("v=%s w=%s auth=%d peers=%d ngh=%d,%d,spd=%d,st=%d,stk=%d,nav=%d,nat=%d,ns=%d,sv=%d err=%s",
             liveLoadedVersion, curWorld, gameState.isAuthority and 1 or 0, #peersInSameMap,
-            ds.nghX or 0, ds.nghY or 0, ds.nghSpd or 0, ds.nghSt or 0, ds.stuck or 0, ds.navOk or 0, ds.natAct or 0,
+            ds.nghX or 0, ds.nghY or 0, ds.nghSpd or 0, ds.nghSt or 0, ds.stuck or 0, ds.navOk or 0, ds.natAct or 0, ds.nSosed or 0, ds.sVis or 0,
             lastLuaErr ~= "" and lastLuaErr:sub(1, 50) or "none"))
     end
 
@@ -1986,7 +1994,7 @@ local function tickGameThread()
                 yaw     = peer.yaw,
                 spd     = peer.spd,
                 crouch  = peer.crouch,
-                actor   = (ent and ent.puppet and ent.puppet:isAlive()) and ent.puppet.body or nil,
+                actor   = nil,
                 isLocal = false,
                 god     = false,
             }
@@ -2001,17 +2009,19 @@ local function tickGameThread()
                 if not victim then return end
                 local vOid = ipc.shortOid(victim.oid or "")
                 local vNm  = tostring(victim.name or "Player"):gsub("[:|;,%^]", " ")
+                local sl   = puppet.getSosedLocation()
+                local coordSuffix = sl and string.format(":%.1f:%.1f:%.1f", sl.x, sl.y, sl.z) or ""
                 if victim.isLocal then
                     if not (hackState.active and hackState.god) and caughtReleaseAt == 0 then
                         caughtReleaseAt = now + 2.8
                         pvpGraceUntil = now + 8.0
-                        puppet.triggerLocalCaught(puppet.getSosedLocation())
+                        puppet.triggerLocalCaught(sl)
                         ui.banner("😱 مسكك الجار!\nجاري إعادتك لبداية الماب...", true, 2.8)
-                        ipc.sendEvent("AICATCH:" .. vOid .. ":" .. vNm)
+                        ipc.sendEvent("AICATCH:" .. vOid .. ":" .. vNm .. coordSuffix)
                     end
                 else
                     ui.toast("😱 الجار مسك خويك " .. vNm .. "!", 4.0)
-                    ipc.sendEvent("AICATCH:" .. vOid .. ":" .. vNm)
+                    ipc.sendEvent("AICATCH:" .. vOid .. ":" .. vNm .. coordSuffix)
                 end
             end,
         })

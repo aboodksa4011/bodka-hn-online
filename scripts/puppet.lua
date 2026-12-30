@@ -1056,6 +1056,9 @@ function Puppet:update(to, dt)
     pcall(function() comp:SetPlayRate(playRate) end)
 
     pcall(function()
+        body:SetActorHiddenInGame(false)
+        comp:SetHiddenInGame(false, true)
+        comp:SetVisibility(true, true)
         local hit = {}
         body:K2_SetActorLocationAndRotation(
             { X = self.x, Y = self.y, Z = self.z },
@@ -1227,6 +1230,8 @@ local flatPosTrack    = {}  -- fname -> { x, y, z, quietUntil }
 local flatScanCursor  = 0
 local pendingObjMoves = {}  -- fname -> { x, y, z, yaw }
 local pendingObjPicks = {}  -- fname -> bool
+local lastSosedCount  = 0
+local lastSosedVis    = 0
 
 function M.getDiagStats()
     local okS, sl = pcall(function() return M.getSosedLocation() end)
@@ -1245,6 +1250,8 @@ function M.getDiagStats()
         stuck  = bodkaAi.stuckStrikes or 0,
         navOk  = bodkaAi.navOk or 0,
         natAct = nativeActCount,
+        nSosed = lastSosedCount,
+        sVis   = lastSosedVis,
         mode   = sosedTakeover,
         doors  = nDoors,
         objs   = nObjs,
@@ -1382,10 +1389,80 @@ function M.applyCustomWallArt()
     return swapped
 end
 
--- 100% NATIVE UE4 Sosed lookup (1 actor in world, ~0.03ms, ZERO Chunk-1 StaticFindObject or FindAllOf!)
+-- Silence & neutralize any native Hello Neighbor overlap/catch triggers + C++ AI BrainComponent on an ASosed!
+-- Guarantees ZERO invisible or double-catch deaths from native UE4 C++ overlap spheres on BOTH Auth and Guest!
+local function neutralizeSosedNativeCatch(s)
+    if not isValidObj(s) then return end
+    pcall(function()
+        if isValidObj(s.ScannerComponent) then
+            s.ScannerComponent:SetActive(false, false)
+            pcall(function() s.ScannerComponent:SetComponentTickEnabled(false) end)
+        end
+    end)
+    pcall(function() s.m_nScanEveryFrame = 0 end)
+    pcall(function() s:SetActorTickEnabled(false) end)
+    -- Stop native C++ AIController BehaviorTree / BrainComponent so vanilla AI can NEVER fight or catch in the background!
+    pcall(function()
+        local ctrl = s:GetController()
+        if isValidObj(ctrl) then
+            pcall(function()
+                local brain = ctrl.BrainComponent
+                if isValidObj(brain) then brain:StopLogic("BODKA_OMNI") end
+            end)
+        end
+    end)
+    -- Disable GenerateOverlapEvents on Capsule / Sphere / Box components so native OnNeighborCatchPlayer overlap NEVER fires!
+    for _, compCls in ipairs({ "/Script/Engine.CapsuleComponent", "/Script/Engine.SphereComponent", "/Script/Engine.BoxComponent" }) do
+        pcall(function()
+            local cc = getScriptClass(compCls)
+            if cc then
+                local comps = s:K2_GetComponentsByClass(cc)
+                if comps then
+                    comps:ForEach(function(_, elem)
+                        local co = elem:get()
+                        if isValidObj(co) then
+                            pcall(function() co:SetGenerateOverlapEvents(false) end)
+                        end
+                    end)
+                end
+            end
+        end)
+    end
+end
+
+-- 100% NATIVE UE4 Single-Neighbor Enforcer:
+-- Keeps STRICTLY ONE canonical ASosed alive; any duplicate/cutscene ASosed (index 2..N) is permanently silenced,
+-- overlap-disabled, hidden, and parked safely at (-16500, -16500, 550) so NO invisible second Neighbor can EVER kill players!
 local function getCachedSosed()
     local list = getActorsOfClassNative("/Script/HelloNeighbor.Sosed")
+    lastSosedCount = #list
+    if #list == 0 then
+        lastSosedVis = 0
+        return nil
+    end
     local found = list[1]
+    -- Park & completely neutralize any extra ASosed actors (eliminates invisible second Neighbor 100%!)
+    if #list > 1 then
+        for i = 2, #list do
+            local dup = list[i]
+            if isValidObj(dup) then
+                neutralizeSosedNativeCatch(dup)
+                pcall(function() dup:SetFreeze(true) end)
+                pcall(function() dup:SetActorHiddenInGame(true) end)
+                pcall(function() dup:SetActorEnableCollision(false) end)
+                pcall(function()
+                    if isValidObj(dup.CharacterMovement) then dup.CharacterMovement:SetMovementMode(0) end
+                end)
+                pcall(function()
+                    local loc = dup:K2_GetActorLocation()
+                    if (not loc) or loc.X > -12000.0 then
+                        local hit = {}
+                        dup:K2_SetActorLocation({ X = -16500.0, Y = -16500.0, Z = 550.0 }, false, hit, true)
+                    end
+                end)
+            end
+        end
+    end
     local newAddr = objAddr(found)
     if newAddr ~= lastSosedAddr then
         lastSosedAddr  = newAddr
@@ -1395,6 +1472,18 @@ local function getCachedSosed()
         sosedAnimPath  = ""
     end
     return found
+end
+
+local function ensureSosedVisible(s)
+    if not isValidObj(s) then lastSosedVis = 0; return end
+    pcall(function()
+        s:SetActorHiddenInGame(false)
+        if isValidObj(s.Mesh) then
+            s.Mesh:SetHiddenInGame(false, true)
+            s.Mesh:SetVisibility(true, true)
+        end
+    end)
+    lastSosedVis = 1
 end
 
 local function driveSosedAnim(s, animCode, spd)
@@ -1420,24 +1509,18 @@ local function driveSosedAnim(s, animCode, spd)
 end
 
 -- Take over ASosed cleanly from Hello Neighbor's single-player C++ m_Behaviors!
--- AUTH mode: disables ASosed::Tick() (m_Behaviors) while keeping CharacterMovement + AIController + NavMesh 100% live!
--- GUEST mode: freezes ASosed + disables collision & gravity so 20Hz interpolation glides with ZERO jitter!
+-- AUTH mode: disables ASosed::Tick + BrainComponent + native Catch Overlaps while keeping NavMesh + CharacterMovement 100% live!
+-- GUEST mode: disables Tick + BrainComponent + Overlaps + Collision + Movement (NEVER SetFreeze(true) which hid mesh!) so 20Hz sync is 100% visible & smooth!
 local function takeOverSosed(s, mode)
     if not isValidObj(s) then return end
     if sosedTakeover == mode then return end
     sosedTakeover = mode
     sosedAiStopped = (mode ~= "NONE")
-    pcall(function()
-        if isValidObj(s.ScannerComponent) then
-            s.ScannerComponent:SetActive(false, false)
-        end
-    end)
-    pcall(function() s.m_nScanEveryFrame = 0 end)
-    pcall(function() s:SetActorTickEnabled(false) end)
+    neutralizeSosedNativeCatch(s)
 
     if mode == "AUTH" then
         pcall(function() s:SetFreeze(false) end)
-        pcall(function() s:SetActorHiddenInGame(false) end)
+        ensureSosedVisible(s)
         pcall(function() s:SetActorEnableCollision(true) end)
         pcall(function()
             local cm = s.CharacterMovement
@@ -1451,10 +1534,10 @@ local function takeOverSosed(s, mode)
             end
         end)
         pcall(function() s.bUseControllerRotationYaw = false end)
-        ipc.log("BODKA Omni-Neighbor AI v4.0: Authority took full control of ASosed (NavMesh + Multi-Player LOS)!")
+        ipc.log("BODKA Omni-Neighbor AI v5.0: Authority took full single-Sosed control (native overlaps neutralized!)")
     elseif mode == "GUEST" then
-        pcall(function() s:SetFreeze(true) end)
-        pcall(function() s:SetActorHiddenInGame(false) end)
+        pcall(function() s:SetFreeze(false) end)
+        ensureSosedVisible(s)
         pcall(function() s:SetActorEnableCollision(false) end)
         pcall(function()
             local ctrl = s:GetController()
@@ -1468,7 +1551,7 @@ local function takeOverSosed(s, mode)
                 s.CharacterMovement:SetMovementMode(0) -- MOVE_None (zero gravity fight!)
             end
         end)
-        ipc.log("BODKA Omni-Neighbor AI v4.0: Guest locked ASosed into zero-jitter 20Hz puppet sync!")
+        ipc.log("BODKA Omni-Neighbor AI v5.0: Guest locked ASosed into 100% visible 20Hz puppet sync (native overlaps off!)")
     end
 end
 
@@ -1696,54 +1779,82 @@ function M.getNeighborAiHudState()
     return { state = AI_PATROL, targetShort = "-", targetName = "", animCode = 0 }
 end
 
--- In PvP / Hide & Seek Mode: freeze & park AI Neighbor SAFELY ABOVE KillZ (Z=+500, MOVE_None)
--- so UE4 KillZ NEVER destroys BP_Sosed_C (fixes 0x6b409a crash 100% forever!)
+-- In PvP / Hide & Seek Mode: neutralize & park EVERY AI Neighbor SAFELY ABOVE KillZ (Z=+550, MOVE_None)
+-- so NO hidden AI Neighbor can EVER catch players while Real Player is the Neighbor!
 function M.enforcePvpAiNeighborHidden(isPvpMode)
-    local s = getCachedSosed()
-    if not isValidObj(s) then return end
+    local list = getActorsOfClassNative("/Script/HelloNeighbor.Sosed")
+    if #list == 0 then return end
     if isPvpMode then
-        if not sosedPvpHidden then
-            stopLocalSosedAI(s)
-            pcall(function() s:SetFreeze(true) end)
-            pcall(function() s:SetActorHiddenInGame(true) end)
-            pcall(function() s:SetActorEnableCollision(false) end)
-            pcall(function()
-                if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(0) end -- MOVE_None (zero gravity!)
-            end)
-            pcall(function()
-                local hit = {}
-                s:K2_SetActorLocation({ X = -16500.0, Y = -16500.0, Z = 550.0 }, false, hit, true)
-            end)
-            sosedPvpHidden = true
-            ipc.log("PvP Mode: AI Neighbor safely parked above KillZ — Real Player is now THE NEIGHBOR!")
-        else
-            pcall(function()
-                local loc = s:K2_GetActorLocation()
-                if loc and loc.X > -12000.0 then
-                    stopLocalSosedAI(s)
-                    s:SetFreeze(true)
-                    s:SetActorHiddenInGame(true)
-                    s:SetActorEnableCollision(false)
-                    if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(0) end
-                    local hit = {}
-                    s:K2_SetActorLocation({ X = -16500.0, Y = -16500.0, Z = 550.0 }, false, hit, true)
+        for i = 1, #list do
+            local s = list[i]
+            if isValidObj(s) then
+                local needPark = (not sosedPvpHidden)
+                if not needPark then
+                    local okL, loc = pcall(function() return s:K2_GetActorLocation() end)
+                    if okL and loc and loc.X > -12000.0 then needPark = true end
                 end
-            end)
+                if needPark then
+                    neutralizeSosedNativeCatch(s)
+                    pcall(function() s:SetFreeze(true) end)
+                    pcall(function() s:SetActorHiddenInGame(true) end)
+                    pcall(function() s:SetActorEnableCollision(false) end)
+                    pcall(function()
+                        if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(0) end
+                    end)
+                    pcall(function()
+                        local hit = {}
+                        s:K2_SetActorLocation({ X = -16500.0, Y = -16500.0, Z = 550.0 }, false, hit, true)
+                    end)
+                end
+            end
+        end
+        if not sosedPvpHidden then
+            sosedPvpHidden = true
+            lastSosedVis = 0
+            ipc.log("PvP Mode: ALL AI Neighbors (" .. tostring(#list) .. ") safely neutralized & parked — Real Player is THE NEIGHBOR!")
         end
     elseif sosedPvpHidden then
-        -- Restore AI Neighbor cleanly when switching back to Co-op!
+        -- Restore primary AI Neighbor cleanly when switching back to Co-op!
         sosedPvpHidden = false
+        local s = list[1]
         local nh = M.getNeighborHouseLocation()
-        pcall(function()
-            s:SetFreeze(false)
-            s:SetActorHiddenInGame(false)
-            s:SetActorEnableCollision(true)
-            if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(1) end -- MOVE_Walking
-            local hit = {}
-            s:K2_SetActorLocation({ X = nh.x, Y = nh.y, Z = nh.z }, false, hit, true)
-        end)
-        ipc.log("Co-op Mode: AI Neighbor restored inside Neighbor House!")
+        if isValidObj(s) then
+            pcall(function()
+                s:SetFreeze(false)
+                ensureSosedVisible(s)
+                s:SetActorEnableCollision(true)
+                if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(1) end
+                local hit = {}
+                s:K2_SetActorLocation({ X = nh.x, Y = nh.y, Z = nh.z }, false, hit, true)
+            end)
+            sosedTakeover = "NONE" -- force clean re-takeover on next tick
+        end
+        ipc.log("Co-op Mode: Single AI Neighbor restored cleanly inside Neighbor House!")
     end
+end
+
+-- Snap visible Neighbor right to exact catch location on Guest so player ALWAYS sees the Neighbor who caught them!
+function M.snapNeighborForVisibleCatch(nx, ny, nz)
+    local s = getCachedSosed()
+    if not isValidObj(s) then return end
+    ensureSosedVisible(s)
+    if nx and ny and nz then
+        pcall(function()
+            local p = M.localPlayer()
+            local yaw = 0.0
+            if p then
+                local ploc = p:K2_GetActorLocation()
+                if ploc then yaw = math.deg(math.atan(ploc.Y - ny, ploc.X - nx)) end
+            end
+            local hit = {}
+            s:K2_SetActorLocationAndRotation(
+                { X = nx, Y = ny, Z = nz },
+                { Pitch = 0.0, Yaw = yaw, Roll = 0.0 },
+                false, hit, true
+            )
+        end)
+    end
+    driveSosedAnim(s, 4, 0)
 end
 
 -- Co-op Smart AI Distraction: lure BODKA Omni-Neighbor AI to investigate a whistle, broken window, or thrown object!
@@ -2546,6 +2657,7 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
             if isWorldAuthority then
                 if aiMode == "SMART" then
                     takeOverSosed(s, "AUTH")
+                    ensureSosedVisible(s)
                     tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiCatch)
                 else
                     -- NORMAL vanilla fallback mode
@@ -2581,14 +2693,21 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
                     end)
                 end
             else
-                -- Guest: lock ASosed into zero-jitter 20Hz puppet mode (re-assert every 1.2s!)
+                -- Guest: lock ASosed into 100% VISIBLE zero-jitter 20Hz puppet mode (re-assert every 1.2s, NEVER SetFreeze!)
                 if sosedTakeover ~= "GUEST" or (now - lastGuestAiStopAt >= 1.2) then
                     lastGuestAiStopAt = now
                     takeOverSosed(s, "GUEST")
-                    pcall(function() s:SetActorTickEnabled(false); s:SetFreeze(true) end)
-                end
-                if sosedTarget and (now - sosedTarget.t) < 4.0 then
+                    neutralizeSosedNativeCatch(s)
+                    ensureSosedVisible(s)
                     pcall(function()
+                        s:SetFreeze(false)
+                        s:SetActorEnableCollision(false)
+                        if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(0) end
+                    end)
+                end
+                if sosedTarget and (now - sosedTarget.t) < 6.0 then
+                    pcall(function()
+                        ensureSosedVisible(s)
                         local loc = s:K2_GetActorLocation()
                         local rot = s:K2_GetActorRotation()
                         if loc and rot then
@@ -2596,9 +2715,9 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
                             local tx = sosedTarget.x + (sosedTarget.vx or 0) * age
                             local ty = sosedTarget.y + (sosedTarget.vy or 0) * age
                             local tz = sosedTarget.z
-                            local k = 1.0 - math.exp(-(dt or 0.033) * 22.0)
+                            local k = 1.0 - math.exp(-(dt or 0.033) * 24.0)
                             local dist = math.sqrt((tx - loc.X)^2 + (ty - loc.Y)^2 + (tz - loc.Z)^2)
-                            local a = (dist > 480.0) and 1.0 or k
+                            local a = (dist > 450.0) and 1.0 or k
                             local nx = loc.X + (tx - loc.X) * a
                             local ny = loc.Y + (ty - loc.Y) * a
                             local nz = loc.Z + (tz - loc.Z) * a

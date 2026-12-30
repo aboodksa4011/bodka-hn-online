@@ -56,29 +56,18 @@ bindKeySafe("F7", Key and Key.F7, nil, "F7", true)
 bindKeySafe("F9", Key and Key.F9, nil, "F9", true)
 ipc.log("Registered hotkeys: " .. table.concat(regKeys, ", "))
 
-local startupHornPlayed = false
-local startupHornAt = os.clock() + 3.0
-
 local function playHornSound()
+    -- Safe audio test only when clicked manually inside menu (never calls LoadAsset on startup!)
     local w = puppet.getWorld(true)
     local gs = puppet.gameplayStatics()
     if not w or not gs then return false end
-    local snd = puppet.loadAsset("/Game/Sounds/cutscenes/Act3/car_horn.car_horn")
-        or puppet.loadAsset("/Game/Sounds/cutscenes/Act3/bicyclesb_bell.bicyclesb_bell")
-    if not snd then
-        ipc.log("Horn sound asset not found")
-        return false
-    end
-    local ok, err = pcall(function()
+    local snd = StaticFindObject("/Game/Sounds/cutscenes/Act3/car_horn.car_horn")
+        or StaticFindObject("/Game/Sounds/Human/Footsteps/jump_wood_Cue.jump_wood_Cue")
+    if not snd or not snd:IsValid() then return false end
+    local ok = pcall(function()
         gs:PlaySound2D(w, snd, 1.0, 1.0, 0.0, nil, nil)
     end)
-    if ok then
-        ipc.log("PLAYED_HORN_SOUND OK!")
-        return true
-    else
-        ipc.log("PlaySound2D err: " .. tostring(err))
-        return false
-    end
+    return ok == true
 end
 
 local function clearAllPuppets()
@@ -197,12 +186,6 @@ local function tickGameThread()
     -- Process incoming sync events (Stage changes, Neighbor AI, Doors, Pings, Joins)
     if #net.events > 0 then
         handleSyncEvents(net.events, net.isHost)
-    end
-
-    -- Play startup "tooot" audio test once right after opening the game!
-    if (not startupHornPlayed) and (now >= startupHornAt) and (curWorld == "Start" or curWorld:find("Act")) then
-        startupHornPlayed = true
-        playHornSound()
     end
 
     -- Callbacks for UI actions

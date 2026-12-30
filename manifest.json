@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "6.0.0",
-    "notes":  "BODKA Server-Authoritative World Engine v6.0: Zero-Crash SimpleMoveToLocation Neighbor AI + Persistent Cloudflare RoomShard Doors/Objects/Locks/Neighbor Sync + SRV_AUTH"
+    "version":  "6.1.0",
+    "notes":  "BODKA Live Engine v6.1.0: Hidden vs Original Mode + Public/Private Rooms + Smooth Zero-Oscillation Neighbor + Live In-Game Hot-Reload \u0026 Telemetry"
 }

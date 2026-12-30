@@ -192,7 +192,7 @@ function M.oidMatch(a, b)
     return false
 end
 
-M.MOD_VERSION = "6.0.0"
+M.MOD_VERSION = "6.1.0"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)
@@ -322,6 +322,7 @@ function M.loadProfile()
         charId = 0,
         oid = "hn_" .. randomHex(7),
         showThroughWalls = true,
+        unlockHidden = true, -- true = BODKA Open Mode (15 maps + all chars + art) | false = Vanilla Original Mode
         xp = 0,
         catches = 0,
         survived = 0,
@@ -336,6 +337,7 @@ function M.loadProfile()
             elseif k == "charId" then prof.charId = tonumber(v) or 0
             elseif k == "oid" and #v >= 6 then prof.oid = v
             elseif k == "showThroughWalls" then prof.showThroughWalls = (v ~= "0")
+            elseif k == "unlockHidden" then prof.unlockHidden = (v ~= "0")
             elseif k == "xp" then prof.xp = tonumber(v) or 0
             elseif k == "catches" then prof.catches = tonumber(v) or 0
             elseif k == "survived" then prof.survived = tonumber(v) or 0
@@ -375,6 +377,7 @@ function M.saveProfile(prof)
     f:write("charId=" .. tostring(prof.charId or 0) .. "\n")
     f:write("oid=" .. sanitizeArg(prof.oid or ("hn_" .. randomHex(7))) .. "\n")
     f:write("showThroughWalls=" .. (prof.showThroughWalls and "1" or "0") .. "\n")
+    f:write("unlockHidden=" .. ((prof.unlockHidden ~= false) and "1" or "0") .. "\n")
     f:write("xp=" .. tostring(prof.xp or 0) .. "\n")
     f:write("catches=" .. tostring(prof.catches or 0) .. "\n")
     f:write("survived=" .. tostring(prof.survived or 0) .. "\n")

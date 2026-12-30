@@ -38,8 +38,9 @@ local wpKeyCount    = 0
 -- ============================================================================
 local function defaultRoomCfg()
     return {
+        roomVisibility = "PRIVATE", -- PUBLIC | PRIVATE
         mode         = "COOP",  -- COOP | PVP | HIDE | TURBO
-        stageIdx     = 1,       -- 1..5
+        stageIdx     = 1,       -- 1..15 (or 1..5 in Vanilla mode)
         neighborPick = "AUTO",  -- "AUTO" or shortOid
         roundMin     = 3,       -- 2, 3, 5, 8, 0 (unlimited)
         hideSec      = 25,      -- 15, 25, 40, 60
@@ -123,6 +124,14 @@ local lateSyncAt         = 0
 local lastReqSyncReply   = 0
 local serverAuthorityOid = ""
 local prevRoomStatus     = "IDLE"
+local liveLoadedVersion  = tostring(ipc.MOD_VERSION or "6.1.0")
+local lastVerCheckAt     = 0
+local pendingHotVer      = ""
+local hotRetryTimes      = {}
+local lastTuningStr      = ""
+local lastWhistleAt      = 0
+local lastTlogErrAt      = 0
+local lastTlogHbAt       = 0
 
 local function deactivateHackMode()
     hackState.active       = false
@@ -412,6 +421,89 @@ local function clearAllPuppets()
     puppet.resetWorldSync()
 end
 
+-- ============================================================================
+-- LIVE IN-GAME HOT-RELOAD + LIVE CLOUDFLARE TELEMETRY (v6.1.0)
+-- Updates puppet.lua & ui.lua LIVE inside the running game — ZERO RESTART!
+-- ============================================================================
+local function sendTelemetry(level, msg)
+    if not lastNetState or lastNetState.status ~= "IN" or lastNetState.roomId == ipc.DIAG_ROOM_ID then return end
+    local clean = tostring(msg or ""):gsub("[\r\n\t|;]", " "):sub(1, 210)
+    ipc.sendEvent("TLOG:" .. tostring(level or "INFO") .. "|" .. clean)
+end
+
+local function readDiskVersion()
+    for _, p in ipairs({ "Mods\\BodkaHNOnline\\version.txt", "Mods/BodkaHNOnline/version.txt" }) do
+        local f = io.open(p, "r")
+        if f then
+            local raw = f:read("*a") or ""
+            f:close()
+            local v = raw:gsub("^%s+", ""):gsub("%s+$", "")
+            if v ~= "" then return v end
+        end
+    end
+    return nil
+end
+
+local function hotReloadModules(newVer)
+    ipc.log("HOT_RELOAD starting in-game module swap: " .. tostring(liveLoadedVersion) .. " -> " .. tostring(newVer))
+    local oldPuppet = puppet
+    local oldUi = ui
+    pcall(function() if oldUi.shutdownForReload then oldUi.shutdownForReload() else oldUi.onWorldChanged() end end)
+    pcall(clearAllPuppets)
+
+    package.loaded["puppet"] = nil
+    package.loaded["ui"]     = nil
+    local okP, newP = pcall(require, "puppet")
+    local okU, newU = pcall(require, "ui")
+    if okP and type(newP) == "table" and okU and type(newU) == "table" then
+        puppet = newP
+        ui     = newU
+        liveLoadedVersion = tostring(newVer)
+        ipc.MOD_VERSION   = liveLoadedVersion
+        pendingHotVer     = ""
+        hotRetryTimes     = {}
+        lastPhysSig       = ""
+        if lastTuningStr ~= "" and puppet.applyLiveTuning then
+            pcall(function() puppet.applyLiveTuning(lastTuningStr) end)
+        end
+        ipc.log("HOT_RELOAD SUCCESS! Live-upgraded in-game to v" .. liveLoadedVersion)
+        sendTelemetry("INFO", "HOT_RELOAD_OK:v" .. liveLoadedVersion .. "|w=" .. tostring(lastWorldName))
+        if lastNetState and lastNetState.status == "IN" then
+            lateSyncAt = os.clock() + 0.5
+        end
+        pcall(function()
+            ui.banner("⚡ تحديث فوري لايف!\nتم تحديث محرك BODKA إلى v" .. liveLoadedVersion .. " وأنت داخل اللعبة ✓", false, 4.2)
+        end)
+        return true
+    else
+        -- Rollback seamlessly to previous working modules so game NEVER crashes!
+        puppet = oldPuppet
+        ui     = oldUi
+        package.loaded["puppet"] = oldPuppet
+        package.loaded["ui"]     = oldUi
+        local errMsg = tostring(not okP and newP or newU)
+        ipc.log("HOT_RELOAD ROLLBACK: " .. errMsg)
+        sendTelemetry("ERR", "HOT_RELOAD_FAIL:" .. errMsg)
+        return false
+    end
+end
+
+local function checkLiveHotReload(now)
+    -- Process queued background download retries when server pushes HOT_UPDATE (handles GitHub CDN delay!)
+    if pendingHotVer ~= "" and pendingHotVer ~= liveLoadedVersion and #hotRetryTimes > 0 then
+        if now >= hotRetryTimes[1] then
+            table.remove(hotRetryTimes, 1)
+            ipc.checkUpdate()
+        end
+    end
+    if (now - lastVerCheckAt) < 3.5 then return end
+    lastVerCheckAt = now
+    local diskVer = readDiskVersion()
+    if diskVer and diskVer ~= "" and diskVer ~= liveLoadedVersion then
+        hotReloadModules(diskVer)
+    end
+end
+
 local function splitChar(str, sep)
     local out = {}
     local start = 1
@@ -495,6 +587,41 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                 elseif payload == "WORLD_RESET_OK" then
                     ui.toast("☁️ تم تصفير حالة العالم في سيرفر BODKA بنجاح ✓", 3.5)
 
+                elseif payload:sub(1, 9) == "ROOM_VIS:" then
+                    local vis = payload:sub(10):upper()
+                    if vis == "PUBLIC" or vis == "PRIVATE" then
+                        gameState.cfg.roomVisibility = vis
+                        if sender ~= "BODKA-SERVER" or tickCounter > 90 then
+                            ui.toast(vis == "PUBLIC" and "🌐 الغرفة صارت عامة (تظهر للكل) ✓" or "🔒 الغرفة صارت خاصة (بكود دعوة فقط) ✓", 3.0)
+                        end
+                    end
+
+                elseif payload:sub(1, 7) == "TUNING:" then
+                    local tstr = payload:sub(8)
+                    if tstr ~= "" then
+                        lastTuningStr = tstr
+                        if puppet.applyLiveTuning then
+                            local n = puppet.applyLiveTuning(tstr)
+                            if n > 0 and tickCounter > 90 then
+                                ui.toast("⚡ تم ضبط وزنية المحرك لايف من السيرفر ✓", 2.8)
+                            end
+                        end
+                    end
+
+                elseif payload:sub(1, 11) == "HOT_UPDATE:" then
+                    local targetVer = payload:sub(12):gsub("^%s+", ""):gsub("%s+$", "")
+                    if targetVer ~= "" and targetVer ~= liveLoadedVersion then
+                        pendingHotVer = targetVer
+                        hotRetryTimes = { now + 6.0, now + 18.0, now + 40.0 }
+                        ipc.checkUpdate()
+                        ipc.log("Received live HOT_UPDATE trigger -> v" .. targetVer .. " (cur=" .. liveLoadedVersion .. ")")
+                        ui.toast("⚡ وصل تحديث فوري v" .. targetVer .. " — جاري تطبيقه لايف داخل اللعبة!", 4.0)
+                    end
+
+                elseif payload:sub(1, 10) == "SRV_TOAST:" then
+                    local msg = payload:sub(11)
+                    if msg ~= "" then ui.toast("⚡ " .. msg, 4.5) end
+
                 elseif payload:sub(1, 6) == "STAGE:" then
                     local mapName = payload:sub(7)
                     if mapName ~= "" and (curWorld == "" or not mapName:find(curWorld, 1, true)) then
@@ -562,7 +689,9 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     local ln, lop = payload:match("^LK:([^:]+):(%d+)")
                     if ln and lop then
                         puppet.onLockSync(ln, tonumber(lop))
-                        ui.toast("🔓 " .. sender .. " فتح قفل في البيت! (+25 XP)", 3.5)
+                        if sender ~= "BODKA-SERVER" then
+                            ui.toast("🔓 " .. sender .. " فتح قفل في البيت! (+25 XP)", 3.5)
+                        end
                     end
 
                 elseif payload:sub(1, 4) == "SEQ:" then
@@ -591,7 +720,7 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     local fn, ox, oy, oz, oyaw = payload:match("^OBJ:([^:]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+):([%-%.%d]+)")
                     if fn and ox and oy and oz then
                         puppet.onWorldObjectMove(fn, tonumber(ox), tonumber(oy), tonumber(oz), tonumber(oyaw))
-                        if isAuthority and gameState.mode == "COOP" then
+                        if isAuthority and gameState.mode == "COOP" and sender ~= "BODKA-SERVER" then
                             puppet.distractAiNeighborTo(tonumber(ox), tonumber(oy), tonumber(oz))
                         end
                     end
@@ -931,14 +1060,17 @@ local function tickGameThread()
         writeLocalDiagReport(curWorld)
     end
 
-    -- Silently apply permanent custom wall-painting artwork (GC-safe, ZERO menus!)
+    -- Silently apply permanent custom wall-painting artwork ONLY when Hidden/BODKA Edition is enabled!
     if artPass1At > 0 and now >= artPass1At then
         artPass1At = 0
-        puppet.applyCustomWallArt()
+        if prof.unlockHidden ~= false then puppet.applyCustomWallArt() end
     elseif artPass2At > 0 and now >= artPass2At then
         artPass2At = 0
-        puppet.applyCustomWallArt()
+        if prof.unlockHidden ~= false then puppet.applyCustomWallArt() end
     end
+
+    -- Zero-Restart In-Game Hot-Reload Watcher (checks version.txt every 3.5s, ~0.01ms!)
+    checkLiveHotReload(now)
 
     -- Merge UE4SS RegisterKeyBind hotkeys (deduped against WndProc!)
     if #pendingKeys > 0 then
@@ -1026,11 +1158,23 @@ local function tickGameThread()
 
     local cfg = gameState.cfg
 
-    -- Auto-broadcast custom room configuration the instant our hosted private room connects!
+    -- Auto-broadcast custom room configuration & visibility the instant our hosted room connects!
     if pendingCfgBroadcast and inRoom and net.status == "IN" then
         pendingCfgBroadcast = false
         broadcastRoomConfig()
-        ipc.log("Broadcasted initial Custom Room Config to private room " .. tostring(net.inviteCode))
+        local stg0 = puppet.STAGES[cfg.stageIdx or 1] or puppet.STAGES[1]
+        ipc.sendEvent(string.format("ROOM_VIS:%s:%s:%s", tostring(cfg.roomVisibility or "PRIVATE"), tostring(cfg.mode or "COOP"), tostring(stg0.short or "Act1")))
+        ipc.log("Broadcasted initial Room Config & Visibility (" .. tostring(cfg.roomVisibility) .. ") to " .. tostring(net.inviteCode))
+    end
+
+    -- Live 20s health telemetry heartbeat to Cloudflare RoomShard (enables real-time monitoring & live hotfixes!)
+    if inRoom and (now - lastTlogHbAt) >= 20.0 then
+        lastTlogHbAt = now
+        local ds = puppet.getDiagStats and puppet.getDiagStats() or {}
+        sendTelemetry("HB", string.format("v=%s w=%s auth=%d peers=%d ngh=%d,%d,spd=%d,st=%d,stk=%d,nav=%d err=%s",
+            liveLoadedVersion, curWorld, gameState.isAuthority and 1 or 0, #peersInSameMap,
+            ds.nghX or 0, ds.nghY or 0, ds.nghSpd or 0, ds.nghSt or 0, ds.stuck or 0, ds.navOk or 0,
+            lastLuaErr ~= "" and lastLuaErr:sub(1, 50) or "none"))
     end
 
     -- Auto-request complete Server-Authoritative World Snapshot from Cloudflare RoomShard on room join OR Act entry!
@@ -1200,7 +1344,13 @@ local function tickGameThread()
         onCfgOption = function(keyName, dir, liveSync)
             local d = tonumber(dir) or 1
             local c = gameState.cfg
-            if keyName == "mode" then
+            if keyName == "roomVisibility" then
+                c.roomVisibility = (c.roomVisibility == "PUBLIC") and "PRIVATE" or "PUBLIC"
+                if liveSync and inRoom then
+                    local stgV = puppet.STAGES[c.stageIdx or 1] or puppet.STAGES[1]
+                    ipc.sendEvent(string.format("ROOM_VIS:%s:%s:%s", c.roomVisibility, tostring(c.mode or "COOP"), tostring(stgV.short or "Act1")))
+                end
+            elseif keyName == "mode" then
                 c.mode = cycleList({ "COOP", "PVP", "HIDE", "TURBO" }, c.mode, d)
                 gameState.mode = c.mode
                 if c.mode == "COOP" then
@@ -1214,7 +1364,7 @@ local function tickGameThread()
                     gameState.neighborName = roster[1].name
                 end
             elseif keyName == "stageIdx" then
-                local n = #puppet.STAGES
+                local n = (prof.unlockHidden == false) and 5 or #puppet.STAGES
                 c.stageIdx = (((c.stageIdx or 1) - 1 + d) % n) + 1
             elseif keyName == "neighbor" then
                 local roster = buildRoster()
@@ -1352,6 +1502,12 @@ local function tickGameThread()
             clearAllPuppets()
             puppet.openStage(mapName)
         end,
+        onToggleEdition = function(isUnlocked)
+            if (not isUnlocked) and (gameState.cfg.stageIdx or 1) > 5 then
+                gameState.cfg.stageIdx = 1
+            end
+            ipc.log("Edition mode switched -> " .. (isUnlocked and "BODKA_OPEN (15 maps + hidden)" or "VANILLA_ORIGINAL"))
+        end,
         onUnstuck = function()
             local okU, msgU = puppet.unstuckLocalPlayer()
             ui.toast(msgU, 3.5)
@@ -1466,6 +1622,8 @@ local function tickGameThread()
             if puppet.skipAllCutscenes(inRoom) then
                 ui.toast("تم تخطي المشهد للجميع!", 3.0)
             elseif inRoom and myPose then
+                if (now - lastWhistleAt) < 2.5 then return end
+                lastWhistleAt = now
                 ipc.sendEvent(string.format("WHISTLE:%.1f:%.1f:%.1f", myPose.x, myPose.y, myPose.z))
                 puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_mumble_Cue.sosed_mumble_Cue", 0.7, 1.15)
                 if gameState.isAuthority and gameState.mode == "COOP" and gameState.cfg.aiMode ~= "OFF" then
@@ -1870,6 +2028,11 @@ LoopAsync(33, function()
         if not ok then
             lastLuaErr = tostring(err)
             ipc.log("TICK ERR: " .. lastLuaErr)
+            local tnow = os.clock()
+            if (tnow - lastTlogErrAt) >= 5.0 then
+                lastTlogErrAt = tnow
+                sendTelemetry("ERR", "TICK:" .. lastLuaErr)
+            end
         end
         inFlight = false
     end)

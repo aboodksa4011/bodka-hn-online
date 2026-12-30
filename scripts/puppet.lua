@@ -1071,8 +1071,59 @@ local bodkaAi = {
     stuckCheckX     = 0,
     stuckCheckY     = 0,
     stuckStrikes    = 0,
+    stallSince      = 0,
+    navOk           = 1,
+    lastSpd         = 0,
     catchGrace      = {}, -- shortOid -> untilClock
 }
+
+-- 0ms Live-Tunable Parameters (can be tuned live from Cloudflare /api/hn/push-update without restart!)
+local bodkaTuning = {
+    chaseSpd     = 515.0,
+    chaseFarSpd  = 480.0,
+    patrolSpd    = 215.0,
+    alertSpd     = 330.0,
+    searchSpd    = 355.0,
+    sightMax     = 1950.0,
+    crouchSight  = 1250.0,
+    antiStuckSec = 2.2,
+    catchMult    = 1.0,
+}
+
+function M.applyLiveTuning(str)
+    if type(str) ~= "string" or str == "" then return 0 end
+    local applied = 0
+    for k, v in str:gmatch("([A-Za-z_]+)=([%-%.%d]+)") do
+        local num = tonumber(v)
+        if num and bodkaTuning[k] ~= nil then
+            bodkaTuning[k] = num
+            applied = applied + 1
+        end
+    end
+    if applied > 0 then
+        ipc.log("Applied live server tuning (" .. tostring(applied) .. " params): " .. str)
+    end
+    return applied
+end
+
+function M.getDiagStats()
+    local sl = M.getSosedLocation()
+    local nDoors, nObjs = 0, 0
+    for _ in pairs(doorCache) do nDoors = nDoors + 1 end
+    nObjs = #flatKeys
+    return {
+        nghX   = sl and math.floor(sl.x) or 0,
+        nghY   = sl and math.floor(sl.y) or 0,
+        nghZ   = sl and math.floor(sl.z) or 0,
+        nghSpd = math.floor(bodkaAi.lastSpd or 0),
+        nghSt  = bodkaAi.state or 0,
+        stuck  = bodkaAi.stuckStrikes or 0,
+        navOk  = bodkaAi.navOk or 0,
+        mode   = sosedTakeover,
+        doors  = nDoors,
+        objs   = nObjs,
+    }
+end
 
 local function resetBodkaAi()
     bodkaAi.state           = AI_PATROL
@@ -1303,6 +1354,8 @@ local function takeOverSosed(s, mode)
                 cm.bOrientRotationToMovement = true
                 cm.RotationRate = { Pitch = 0.0, Yaw = 560.0, Roll = 0.0 }
                 cm.MaxAcceleration = 2200.0
+                cm.MaxStepHeight = 55.0
+                cm.WalkableFloorAngle = 52.0
             end
         end)
         pcall(function() s.bUseControllerRotationYaw = false end)
@@ -1601,30 +1654,30 @@ end
 
 local indexWorldObjectsOnce
 
--- Late-Join World Snapshot: Authority sends all changed doors, broken windows, flipped switches & opened locks!
+-- Late-Join World Snapshot: Authority sends ONLY changed doors, broken windows, flipped switches & opened locks!
 function M.broadcastWorldSnapshot()
     indexWorldObjectsOnce()
     local sent = 0
     for k, ent in pairs(doorCache) do
-        if sent < 24 and (ent.state ~= 2 or ent.blk == 1) then
+        if sent < 20 and (ent.state ~= ent.initState or ent.blk ~= ent.initBlk) then
             ipc.sendEvent(string.format("DR:%s:%d:%d", k, ent.state, ent.blk))
             sent = sent + 1
         end
     end
     for k, ent in pairs(windowCache) do
-        if sent < 42 and ent.crashed == 1 then
+        if sent < 34 and (ent.crashed ~= ent.initCrashed or ent.boarded ~= ent.initBoarded) then
             ipc.sendEvent(string.format("WN:%s:%d:%d", k, ent.crashed, ent.boarded))
             sent = sent + 1
         end
     end
     for k, ent in pairs(tumblerCache) do
-        if sent < 54 and ent.state ~= 0 then
+        if sent < 44 and ent.state ~= ent.initState then
             ipc.sendEvent(string.format("TM:%s:%d", k, ent.state))
             sent = sent + 1
         end
     end
     for k, ent in pairs(lockCache) do
-        if ent.opened == 1 then
+        if ent.opened == 1 and ent.opened ~= ent.initOpened then
             ipc.sendEvent(string.format("LK:%s:1", k))
         end
     end
@@ -1634,7 +1687,7 @@ indexWorldObjectsOnce = function()
     if worldIndexed then return end
     worldIndexed = true
 
-    -- 1. Doors (real DoorState!)
+    -- 1. Doors (real DoorState + initial baseline!)
     pcall(function()
         for _, d in ipairs(FindAllOf("Door") or {}) do
             if isValidObj(d) then
@@ -1642,10 +1695,12 @@ indexWorldObjectsOnce = function()
                 local okS, st = pcall(function() return d:GetDoorState() end)
                 local okB, blk = pcall(function() return d:IsBlock() end)
                 if k ~= "" then
+                    local stV = (okS and tonumber(st)) or 2
+                    local blV = (okB and blk == true) and 1 or 0
                     doorCache[k] = {
                         obj = d,
-                        state = (okS and tonumber(st)) or 2,
-                        blk = (okB and blk == true) and 1 or 0,
+                        state = stV, initState = stV,
+                        blk = blV,   initBlk = blV,
                         quietUntil = 0,
                     }
                 end
@@ -1653,7 +1708,7 @@ indexWorldObjectsOnce = function()
         end
     end)
 
-    -- 2. Windows (glass break + boards)
+    -- 2. Windows (glass break + boards + baseline)
     pcall(function()
         for _, w in ipairs(FindAllOf("Window") or {}) do
             if isValidObj(w) then
@@ -1662,33 +1717,35 @@ indexWorldObjectsOnce = function()
                 pcall(function() cr = (w.bCrashed1 == true) and 1 or 0 end)
                 pcall(function() br = (w.m_bBoarded == true) and 1 or 0 end)
                 if k ~= "" then
-                    windowCache[k] = { obj = w, crashed = cr, boarded = br, quietUntil = 0 }
+                    windowCache[k] = { obj = w, crashed = cr, initCrashed = cr, boarded = br, initBoarded = br, quietUntil = 0 }
                 end
             end
         end
     end)
 
-    -- 3. Tumblers (switches, breakers, fans)
+    -- 3. Tumblers (switches, breakers, fans — baseline prevents flooding 28 default-ON switches!)
     pcall(function()
         for _, t in ipairs(FindAllOf("Tumbler") or {}) do
             if isValidObj(t) then
                 local k = cleanKey(t:GetFName():ToString())
                 local okS, st = pcall(function() return t:GetTumblerState() end)
                 if k ~= "" then
-                    tumblerCache[k] = { obj = t, state = (okS and tonumber(st)) or 0, quietUntil = 0 }
+                    local stV = (okS and tonumber(st)) or 0
+                    tumblerCache[k] = { obj = t, state = stV, initState = stV, quietUntil = 0 }
                 end
             end
         end
     end)
 
-    -- 4. Locks (Red / Green / Yellow padlocks)
+    -- 4. Locks (Red / Green / Yellow padlocks + baseline)
     pcall(function()
         for _, lk in ipairs(FindAllOf("Lock") or {}) do
             if isValidObj(lk) then
                 local k = cleanKey(lk:GetFName():ToString())
                 local okO, op = pcall(function() return lk:IsOpen() end)
                 if k ~= "" then
-                    lockCache[k] = { obj = lk, opened = (okO and op == true) and 1 or 0, quietUntil = 0 }
+                    local opV = (okO and op == true) and 1 or 0
+                    lockCache[k] = { obj = lk, opened = opV, initOpened = opV, quietUntil = 0 }
                 end
             end
         end
@@ -2010,35 +2067,48 @@ function M.forceResendHeld(myOid)
     end
 end
 
--- Helper: ZERO-CRASH UE4 NavMesh Steering!
+-- Helper: ZERO-CRASH, ZERO-WALL-FIGHT UE4 NavMesh Steering!
 -- NEVER calls ctrl:MoveToLocation(..., nil, true) (which crashed UE4SS!0x4bddae UStruct::IsChildOf on nil FilterClass!).
--- Uses NavigationSystem:SimpleMoveToLocation(ctrl, pt) (2 non-nil args ONLY!) + smooth AddMovementInput steering!
+-- Lets NavigationSystem:SimpleMoveToLocation(ctrl, pt) steer cleanly around walls without AddMovementInput fighting it!
 local function moveSosedToward(s, ctrl, sloc, gx, gy, gz, wantSpd, curSpd, now)
+    bodkaAi.lastSpd = curSpd or 0
     pcall(function()
         if isValidObj(s.CharacterMovement) then
             s.CharacterMovement.MaxWalkSpeed = wantSpd
         end
     end)
-    if (now - bodkaAi.lastMoveCmdAt) >= 0.25 then
+    if (now - bodkaAi.lastMoveCmdAt) >= 0.30 then
         bodkaAi.lastMoveCmdAt = now
         if isValidObj(ctrl) then
             local pt = { X = gx, Y = gy, Z = gz }
-            pcall(function() ctrl:K2_SetFocalPoint(pt) end)
+            -- Clear focal override so bOrientRotationToMovement smoothly faces the actual NavMesh walking direction!
+            pcall(function() ctrl:ClearFocus(2) end)
             local navSys = StaticFindObject("/Script/Engine.Default__NavigationSystem")
             if not isValidObj(navSys) then
                 navSys = StaticFindObject("/Script/NavigationSystem.Default__NavigationSystem")
             end
             if isValidObj(navSys) then
-                pcall(function() navSys:SimpleMoveToLocation(ctrl, pt) end)
+                local okN = pcall(function() navSys:SimpleMoveToLocation(ctrl, pt) end)
+                bodkaAi.navOk = okN and 1 or 0
+            else
+                bodkaAi.navOk = 0
             end
         end
     end
-    -- Smooth direct-steering assist (guarantees Neighbor ALWAYS walks smoothly even off-mesh or if NavMesh busy!)
-    local dx, dy = gx - sloc.X, gy - sloc.Y
-    local d2 = math.sqrt(dx * dx + dy * dy)
-    if d2 > 85.0 and (curSpd or 0) < (wantSpd * 0.45) then
-        local inv = 1.0 / d2
-        pcall(function() s:AddMovementInput({ X = dx * inv, Y = dy * inv, Z = 0.0 }, 1.0, false) end)
+    -- ONLY assist with direct steering if Neighbor is genuinely stalled (curSpd < 25 for > 0.6s off-NavMesh)!
+    -- NEVER fight active SimpleMoveToLocation NavMesh pathing around walls (fixes X oscillation glitch 100%!)
+    if (curSpd or 0) >= 35.0 then
+        bodkaAi.stallSince = 0
+    else
+        if bodkaAi.stallSince == 0 then bodkaAi.stallSince = now end
+        if (now - bodkaAi.stallSince) >= 0.60 then
+            local dx, dy = gx - sloc.X, gy - sloc.Y
+            local d2 = math.sqrt(dx * dx + dy * dy)
+            if d2 > 95.0 then
+                local inv = 1.0 / d2
+                pcall(function() s:AddMovementInput({ X = dx * inv, Y = dy * inv, Z = 0.0 }, 1.0, true) end)
+            end
+        end
     end
 end
 
@@ -2111,7 +2181,7 @@ local function tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiC
                 -- 100% Zero-Crash Multi-Player 3D Vision + Floor + House-Zone + Crouch Stealth Perception!
                 -- (NEVER calls ctrl:LineOfSightTo with transient actor pointers — eliminates UE4SS 0x4bddae forever!)
                 local sameFloor = (math.abs(dz) <= 185.0)
-                local sightMax = pl.crouch and 1250.0 or 1950.0
+                local sightMax = pl.crouch and (bodkaTuning.crouchSight or 1250.0) or (bodkaTuning.sightMax or 1950.0)
                 local dot = (d2 > 1.0) and ((dx * fwdX + dy * fwdY) / d2) or 1.0
                 local inCone = (dot >= 0.30) or (d3 <= 680.0) or (inHouse and d3 <= 1150.0)
                 local canSee = sameFloor and inCone and (d3 <= sightMax) and (inHouse or d3 <= 1350.0)
@@ -2234,7 +2304,7 @@ local function tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiC
         goalPos = bodkaAi.lastKnown
         if goalPos then
             local d2 = math.sqrt((goalPos.x - sloc.X)^2 + (goalPos.y - sloc.Y)^2)
-            wantSpd = (d2 < 650.0) and 525.0 or 485.0
+            wantSpd = (d2 < 650.0) and (bodkaTuning.chaseSpd or 515.0) or (bodkaTuning.chaseFarSpd or 480.0)
             if (now - bodkaAi.chaseSpottedAt) < 0.45 and curSpd < 120.0 then
                 wantAnim = 6 -- spotted
             else
@@ -2246,7 +2316,7 @@ local function tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiC
 
     elseif bodkaAi.state == AI_ALERT then
         goalPos = bodkaAi.investigatePos
-        wantSpd = 330.0
+        wantSpd = bodkaTuning.alertSpd or 330.0
         if goalPos then
             local d2 = math.sqrt((goalPos.x - sloc.X)^2 + (goalPos.y - sloc.Y)^2)
             if d2 < 175.0 then
@@ -2338,37 +2408,43 @@ local function tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiC
 
     if goalPos then
         moveSosedToward(s, ctrl, sloc, goalPos.x, goalPos.y, goalPos.z, wantSpd, curSpd, now)
-        -- 5. ANTI-STUCK WATCHDOG (Neighbor NEVER gets permanently stuck on doors/furniture/seams!)
+        -- 5. GENTLE ANTI-STUCK WATCHDOG (Opens doors first, NEVER hops +38cm onto furniture!)
+        local stuckWin = bodkaTuning.antiStuckSec or 2.2
         if bodkaAi.stuckCheckAt == 0 then
-            bodkaAi.stuckCheckAt = now + 1.6
+            bodkaAi.stuckCheckAt = now + stuckWin
             bodkaAi.stuckCheckX, bodkaAi.stuckCheckY = sloc.X, sloc.Y
         elseif now >= bodkaAi.stuckCheckAt then
             local moved = math.sqrt((sloc.X - bodkaAi.stuckCheckX)^2 + (sloc.Y - bodkaAi.stuckCheckY)^2)
-            bodkaAi.stuckCheckAt = now + 1.6
+            bodkaAi.stuckCheckAt = now + stuckWin
             bodkaAi.stuckCheckX, bodkaAi.stuckCheckY = sloc.X, sloc.Y
-            if moved < 38.0 then
+            if moved < 26.0 then
                 bodkaAi.stuckStrikes = bodkaAi.stuckStrikes + 1
-                autoOpenNeighborDoors(sloc, 240.0)
-                local dx, dy = goalPos.x - sloc.X, goalPos.y - sloc.Y
-                local d2 = math.sqrt(dx * dx + dy * dy)
-                if d2 > 1.0 then
-                    pcall(function()
-                        local hit = {}
-                        s:K2_SetActorLocation({
-                            X = sloc.X + (dx / d2) * 55.0 + math.random(-30, 30),
-                            Y = sloc.Y + (dy / d2) * 55.0 + math.random(-30, 30),
-                            Z = sloc.Z + 38.0,
-                        }, false, hit, true)
-                    end)
-                end
+                autoOpenNeighborDoors(sloc, 280.0)
                 bodkaAi.lastMoveCmdAt = 0
-                if bodkaAi.stuckStrikes >= 2 and (bodkaAi.state == AI_PATROL or bodkaAi.state == AI_ALERT or bodkaAi.state == AI_SEARCH) then
-                    bodkaAi.stuckStrikes = 0
-                    if #bodkaAi.patrolPoints > 0 then
-                        bodkaAi.patrolIdx = (bodkaAi.patrolIdx % #bodkaAi.patrolPoints) + 1
+                if bodkaAi.stuckStrikes >= 2 then
+                    -- Gentle lateral step (perpendicular to wall, tiny Z+10 — NEVER vaults onto tables!)
+                    local dx, dy = goalPos.x - sloc.X, goalPos.y - sloc.Y
+                    local d2 = math.sqrt(dx * dx + dy * dy)
+                    if d2 > 1.0 then
+                        local sign = ((bodkaAi.stuckStrikes % 2) == 0) and 1.0 or -1.0
+                        local px, py = (-dy / d2) * 52.0 * sign, (dx / d2) * 52.0 * sign
+                        pcall(function()
+                            local hit = {}
+                            s:K2_SetActorLocation({
+                                X = sloc.X + px,
+                                Y = sloc.Y + py,
+                                Z = sloc.Z + 10.0,
+                            }, true, hit, false)
+                        end)
                     end
-                    bodkaAi.state = AI_PATROL
-                    bodkaAi.investigatePos = nil
+                    if bodkaAi.stuckStrikes >= 3 and (bodkaAi.state == AI_PATROL or bodkaAi.state == AI_ALERT or bodkaAi.state == AI_SEARCH) then
+                        bodkaAi.stuckStrikes = 0
+                        if #bodkaAi.patrolPoints > 0 then
+                            bodkaAi.patrolIdx = (bodkaAi.patrolIdx % #bodkaAi.patrolPoints) + 1
+                        end
+                        bodkaAi.state = AI_PATROL
+                        bodkaAi.investigatePos = nil
+                    end
                 end
             else
                 bodkaAi.stuckStrikes = 0
@@ -2377,6 +2453,7 @@ local function tickBodkaOmniNeighborAI(s, now, dt, allPlayers, catchRadCm, onAiC
     else
         bodkaAi.stuckCheckAt = 0
         bodkaAi.stuckStrikes = 0
+        bodkaAi.stallSince = 0
     end
 
     if now < bodkaAi.doorAnimUntil then wantAnim = 5 end
@@ -2621,18 +2698,20 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
             pcall(function() local p = M.localPlayer(); if p then myHeldObj = p:GetHoldingItem() end end)
             local myHeldAddr = isValidObj(myHeldObj) and objAddr(myHeldObj) or 0
             local batch = math.min(12, nKeys)
+            local objSent = 0
             for _ = 1, batch do
                 flatScanCursor = (flatScanCursor % nKeys) + 1
                 local fk = flatKeys[flatScanCursor]
                 local fa = fc[fk]
                 local tr = flatPosTrack[fk]
-                if isValidObj(fa) and tr and now > (tr.quietUntil or 0) and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
+                if objSent < 4 and isValidObj(fa) and tr and now > (tr.quietUntil or 0) and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
                     local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
-                    if okL and loc and loc.Z > -5000.0 then
+                    if okL and loc and loc.Z > -3000.0 then
                         local dx, dy, dz = loc.X - tr.x, loc.Y - tr.y, loc.Z - tr.z
-                        if (dx*dx + dy*dy + dz*dz) >= (42.0 * 42.0) then
+                        if (dx*dx + dy*dy + dz*dz) >= (45.0 * 45.0) then
                             tr.x, tr.y, tr.z = loc.X, loc.Y, loc.Z
-                            tr.quietUntil = now + 0.8
+                            tr.quietUntil = now + 1.0
+                            objSent = objSent + 1
                             local okR, rot = pcall(function() return fa:K2_GetActorRotation() end)
                             ipc.sendEvent(string.format("OBJ:%s:%.1f:%.1f:%.1f:%.1f", fk, loc.X, loc.Y, loc.Z, (okR and rot) and rot.Yaw or 0))
                         end
@@ -3041,13 +3120,25 @@ function M.hackSpawnBlueprintInFront(bpKey)
     local okR, rot = pcall(function() return p:K2_GetActorRotation() end)
     if not okL or not loc then return false, "تعذّر تحديد موقعك" end
     local yr = math.rad((okR and rot and rot.Yaw) or 0)
-    local sx = loc.X + math.cos(yr) * 145.0
-    local sy = loc.Y + math.sin(yr) * 145.0
-    local sz = loc.Z + 25.0
+    -- Slight random scatter + Z+48 so consecutive spawns NEVER stack inside each other or sink under floor!
+    local sx = loc.X + math.cos(yr) * 155.0 + math.random(-36, 36)
+    local sy = loc.Y + math.sin(yr) * 155.0 + math.random(-36, 36)
+    local sz = loc.Z + 48.0
     local okS, actor = pcall(function()
         return w:SpawnActor(cls, { X = sx, Y = sy, Z = sz }, { Pitch = 0.0, Yaw = (rot and rot.Yaw) or 0.0, Roll = 0.0 })
     end)
     if okS and isValidObj(actor) then
+        pcall(function()
+            actor:SetActorHiddenInGame(false)
+            actor:SetActorEnableCollision(true)
+            local hit = {}
+            actor:K2_SetActorLocation({ X = sx, Y = sy, Z = sz }, false, hit, true)
+            if isValidObj(actor.StaticMeshComponent) then
+                actor.StaticMeshComponent:SetVisibility(true, true)
+                actor.StaticMeshComponent:SetCollisionEnabled(3)
+                actor.StaticMeshComponent:SetSimulatePhysics(true)
+            end
+        end)
         M.playSound2DSafe("/Game/Sounds/cutscenes/key_open_door_lock_Cue.key_open_door_lock_Cue", 0.75, 1.25)
         return true, entry.labelAr, sx, sy, sz
     end
@@ -3067,7 +3158,16 @@ function M.hackSpawnBlueprintAt(bpKey, x, y, z)
     local okS, actor = pcall(function()
         return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
     end)
-    return okS and isValidObj(actor)
+    if okS and isValidObj(actor) then
+        pcall(function()
+            actor:SetActorHiddenInGame(false)
+            actor:SetActorEnableCollision(true)
+            local hit = {}
+            actor:K2_SetActorLocation({ X = x, Y = y, Z = z }, false, hit, true)
+        end)
+        return true
+    end
+    return false
 end
 
 function M.hackLaunchFireworks(cx, cy, cz)

@@ -967,48 +967,51 @@ local function rebuildScreen(netState, prof, gs)
         drawNote(fy + math.floor(298 * u))
 
     elseif screen == "HOME" then
-        local homeW = math.min(math.floor(640 * u), math.floor(vw * 0.47))
+        local homeW = math.min(math.floor(650 * u), math.floor(vw * 0.48))
         panelW = homeW
-        local fy = math.floor(74 * u)
-        local hRowGap = math.floor(54 * u)
-        local frameH = math.floor(114 * u) + 6 * hRowGap + math.floor(46 * u)
-        drawFrame(fy, frameH, "BODKA EDITION v" .. ipc.MOD_VERSION .. "  |  القائمة الرسمية")
+        local fy = math.floor(62 * u)
+        local hRowGap = math.floor(49 * u)
+        local frameH = math.floor(114 * u) + 7 * hRowGap + math.floor(44 * u)
+        local isOpenEd = (prof.unlockHidden ~= false)
+        drawFrame(fy, frameH, "BODKA EDITION v" .. ipc.MOD_VERSION .. "  |  " .. (isOpenEd and "الوضع المفتوح" or "الوضع الأصلي"))
 
         local sub = makeText(tree, string.format("مرحباً %s  ·  Lv.%d (%s)",
             prof.name ~= "" and prof.name or "Player", lv, rtitle), math.floor(16 * u), GOLD)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(64 * u)) end
 
-        local y0 = fy + math.floor(104 * u)
+        local y0 = fy + math.floor(102 * u)
         addRow(y0 + 0 * hRowGap, "▶  السيرفر العام  (BDK-N5BN)", "JOIN_PUBLIC", nil, true)
-        addRow(y0 + 1 * hRowGap, "★  إنشاء غرفة خاصة  (إعدادات متقدمة)", "OPEN_CREATE_ROOM", nil, true)
+        addRow(y0 + 1 * hRowGap, "★  إنشاء غرفة أونلاين  (عامة / خاصة + إعدادات)", "OPEN_CREATE_ROOM", nil, true)
         addRow(y0 + 2 * hRowGap, "🔑  دخول بكود غرفة  (JOIN CODE)", "OPEN_JOIN", nil, true)
-        addRow(y0 + 3 * hRowGap, "🗺️  كل المابات المفتوحة  (5 قصة + 10 سرية!)", "OPEN_STAGES", nil, true)
-        addRow(y0 + 4 * hRowGap, "👤  ملفي والشخصية  (5 شخصيات + 3D)", "OPEN_PROFILE", nil, true)
-        addRow(y0 + 5 * hRowGap, "🛡️  مركز إصلاح BODKA  (فك التعلّق + حماية اللعبة)", "OPEN_TOOLS", nil, true)
-        drawNote(y0 + 6 * hRowGap + math.floor(6 * u))
+        addRow(y0 + 3 * hRowGap, isOpenEd and "🗺️  كل المابات المفتوحة  (15 ماب + سرية!)" or "🗺️  مراحل القصة الأصلية  (Act 1 - Finale)", "OPEN_STAGES", nil, true)
+        addRow(y0 + 4 * hRowGap, isOpenEd and "🔓  وضع اللعبة:  فتح الأشياء المخفية (BODKA)  ▶" or "🏠  وضع اللعبة:  الوضع الأصلي الكلاسيكي  ▶", "TOGGLE_EDITION", nil, true)
+        addRow(y0 + 5 * hRowGap, isOpenEd and "👤  ملفي والشخصية  (5 شخصيات + 3D)" or "👤  ملفي والشخصية  (الشخصيات الأصلية)", "OPEN_PROFILE", nil, true)
+        addRow(y0 + 6 * hRowGap, "🛡️  مركز إصلاح BODKA  (فك التعلّق + السيرفر)", "OPEN_TOOLS", nil, true)
+        drawNote(y0 + 7 * hRowGap + math.floor(6 * u))
 
         -- Clean Official BODKA Edition Right Card
-        local rx, ry, rw, rh = rightCardRect(homeW, fy + math.floor(24 * u), math.floor(465 * u))
+        local rx, ry, rw, rh = rightCardRect(homeW, fy + math.floor(24 * u), math.floor(470 * u))
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
-        local rt = makeText(tree, "HELLO NEIGHBOR · BODKA EDITION", math.floor(20 * u), GOLD)
+        local rt = makeText(tree, "HELLO NEIGHBOR · BODKA v" .. ipc.MOD_VERSION, math.floor(20 * u), GOLD)
         if rt then addToCanvas(canvas, rt, rx + math.floor(26 * u), ry + math.floor(22 * u)) end
 
         local infoLines = {
             { "اللاعب:  " .. (prof.name ~= "" and prof.name or "Player"), WHITE },
             { string.format("المستوى:  Lv.%d — %s", lv, rtitle), CYAN },
             { "الشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), WHITE },
+            { "وضع اللعبة:  " .. (isOpenEd and "🔓 فتح الأشياء المخفية (15 ماب)" or "🏠 الوضع الأصلي الكلاسيكي"), isOpenEd and GREEN or GOLD },
             { string.format("الإحصائيات:  صيدات %d · نجاة %d · هدايا %d", prof.catches or 0, prof.survived or 0, prof.gifts or 0), GOLD },
         }
         for idx, it in ipairs(infoLines) do
-            local lt = makeText(tree, it[1], math.floor(16 * u), it[2])
-            if lt then addToCanvas(canvas, lt, rx + math.floor(26 * u), ry + math.floor(62 * u) + (idx - 1) * math.floor(33 * u)) end
+            local lt = makeText(tree, it[1], math.floor(15 * u), it[2])
+            if lt then addToCanvas(canvas, lt, rx + math.floor(26 * u), ry + math.floor(60 * u) + (idx - 1) * math.floor(30 * u)) end
         end
 
-        local tipY = ry + math.floor(206 * u)
-        local tipH = makeText(tree, "أنظمة BODKA المفعّلة تلقائياً:", math.floor(16 * u), GREEN)
-        local tip1 = makeText(tree, "✓  محرك الجار BODKA Omni-AI v5 (تزامن 20Hz + رؤية حقيقية)", math.floor(14 * u), WHITE)
-        local tip2 = makeText(tree, "✓  حماية القلتشات: إنقاذ السقوط + إنقاذ المفاتيح الساقطة", math.floor(14 * u), WHITE)
-        local tip3 = makeText(tree, "✓  فتح 15 ماب (5 قصة + 10 عوالم سرية وكوابيس)", math.floor(14 * u), CYAN)
+        local tipY = ry + math.floor(222 * u)
+        local tipH = makeText(tree, "أنظمة السيرفر السحابي المفعّلة تلقائياً:", math.floor(16 * u), GREEN)
+        local tip1 = makeText(tree, "✓  عالم موحّد بالسيرفر (أبواب + أقفال + أغراض + الجار)", math.floor(14 * u), WHITE)
+        local tip2 = makeText(tree, "✓  محرك الجار Smooth NavMesh (بدون تعليق أو كرش!)", math.floor(14 * u), WHITE)
+        local tip3 = makeText(tree, "✓  تحديث فوري لايف وأنت داخل اللعبة بدون إقفال!", math.floor(14 * u), CYAN)
         local tip4 = makeText(tree, "•  اختصارات:  M/F8 القائمة  ·  F2 فك التعلّق  ·  ESC رجوع", math.floor(14 * u), GOLD)
         if tipH then addToCanvas(canvas, tipH, rx + math.floor(26 * u), tipY) end
         if tip1 then addToCanvas(canvas, tip1, rx + math.floor(26 * u), tipY + math.floor(30 * u)) end
@@ -1017,6 +1020,8 @@ local function rebuildScreen(netState, prof, gs)
         if tip4 then addToCanvas(canvas, tip4, rx + math.floor(26 * u), tipY + math.floor(118 * u)) end
 
     elseif screen == "STAGES" then
+        local isOpenEd = (prof.unlockHidden ~= false)
+        if not isOpenEd then stageTab = 1 end
         local stW = math.min(math.floor(720 * u), math.floor(vw * 0.52))
         panelW = stW
         local fy = math.floor(62 * u)
@@ -1024,32 +1029,44 @@ local function rebuildScreen(netState, prof, gs)
         local innerW = stW - math.floor(68 * u)
         local stRowH = math.floor(46 * u)
         local stGap  = math.floor(54 * u)
-        drawFrame(fy, math.floor(585 * u), "متصفّح المابات  (15 ماب: قصة + عوالم سرية!)")
+        drawFrame(fy, math.floor(585 * u), isOpenEd and "متصفّح المابات  (15 ماب: قصة + عوالم مخفية!)" or "مراحل القصة الأصلية  (الوضع الأصلي)")
 
-        -- 3 Organized Stage Category Tabs!
-        local tabY = fy + math.floor(66 * u)
-        local tabH = math.floor(42 * u)
-        local tabGap = math.floor(10 * u)
-        local tabW = math.floor((innerW - tabGap * 2) / 3)
-        local stTabs = {
-            { idx = 1, label = "1. القصة (5)" },
-            { idx = 2, label = "2. الرعب (5)" },
-            { idx = 3, label = "3. الكوابيس (5)" },
-        }
-        for i, tbInfo in ipairs(stTabs) do
-            local tx = innerX + (i - 1) * (tabW + tabGap)
-            local btn, tb, bgImg = addButton(tree, canvas, tx, tabY, tabW, tabH, tbInfo.label, math.floor(16 * u), true, true, true)
+        if isOpenEd then
+            -- 3 Organized Stage Category Tabs!
+            local tabY = fy + math.floor(66 * u)
+            local tabH = math.floor(42 * u)
+            local tabGap = math.floor(10 * u)
+            local tabW = math.floor((innerW - tabGap * 2) / 3)
+            local stTabs = {
+                { idx = 1, label = "1. القصة (5)" },
+                { idx = 2, label = "2. الرعب (5)" },
+                { idx = 3, label = "3. الكوابيس (5)" },
+            }
+            for i, tbInfo in ipairs(stTabs) do
+                local tx = innerX + (i - 1) * (tabW + tabGap)
+                local btn, tb, bgImg = addButton(tree, canvas, tx, tabY, tabW, tabH, tbInfo.label, math.floor(16 * u), true, true, true)
+                if btn then
+                    buttons[#buttons + 1] = {
+                        btn = btn, tb = tb, bgImg = bgImg,
+                        label = tbInfo.label, act = "STAGE_TAB", arg = tbInfo.idx,
+                        enabled = true, wasPressed = false, pinnedActive = (stageTab == tbInfo.idx),
+                    }
+                end
+            end
+        else
+            local tabY = fy + math.floor(66 * u)
+            local btn, tb, bgImg = addButton(tree, canvas, innerX, tabY, innerW, math.floor(42 * u), "🔓  فتح الأشياء والمابات المخفية (15 ماب)", math.floor(16 * u), true, true, true)
             if btn then
                 buttons[#buttons + 1] = {
                     btn = btn, tb = tb, bgImg = bgImg,
-                    label = tbInfo.label, act = "STAGE_TAB", arg = tbInfo.idx,
-                    enabled = true, wasPressed = false, pinnedActive = (stageTab == tbInfo.idx),
+                    label = "🔓  فتح الأشياء والمابات المخفية (15 ماب)", act = "TOGGLE_EDITION", arg = nil,
+                    enabled = true, wasPressed = false, pinnedActive = false,
                 }
             end
         end
 
         local stHints = {
-            "القصة الرسمية الكاملة — اختر أي أكت للدخول فوراً (لك أو للغرفة):",
+            isOpenEd and "القصة الرسمية الكاملة — اختر أي أكت للدخول فوراً (لك أو للغرفة):" or "الوضع الأصلي الكلاسيكي — مراحل القصة الرسمية فقط:",
             "عوالم الرعب السرية + Error World — مفتوحة بالكامل لأول مرة أونلاين!",
             "الكوابيس + ساحة وحش الظل + الشقة — استكشفها مع أخوياك!",
         }
@@ -1087,14 +1104,19 @@ local function rebuildScreen(netState, prof, gs)
         -- Right Info Card for Unlocked Maps
         local rx, ry, rw, rh = rightCardRect(stW, fy + math.floor(24 * u), math.floor(440 * u))
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
-        local rTitle = makeText(tree, "العوالم المفتوحة في BODKA v5.0", math.floor(19 * u), GOLD)
+        local rTitle = makeText(tree, isOpenEd and ("العوالم المفتوحة في BODKA v" .. ipc.MOD_VERSION) or "الوضع الأصلي الكلاسيكي", math.floor(19 * u), GOLD)
         if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(24 * u), ry + math.floor(24 * u)) end
-        local stInfo = {
+        local stInfo = isOpenEd and {
             { "• كل المابات أصلية وموجودة داخل ملفات لعبتك!", GREEN },
             { "• Error World + الملاهي + المستشفى + المدرسة + الظلام", WHITE },
             { "• في الأونلاين: اختيار الماب ينقلك أنت وأخوياك سوا!", CYAN },
             { "• حماية BODKA Guard تمنع السقوط تحت الماب بكل المراحل!", GOLD },
             { "• تنقّل بين التبويبات بأسهم ◀ ▶ أو بالماوس.", WHITE },
+        } or {
+            { "• أنت حالياً في الوضع الأصلي بدون أي إضافات أو مابات سرية.", GOLD },
+            { "• يظهر لك فقط مراحل القصة الأساسية واللوحات الأصلية.", WHITE },
+            { "• الأونلاين وتزامن السيرفر وحماية القلتشات شغالة 100%!", GREEN },
+            { "• تقدر ترجع تفتح الـ 15 ماب المخفية بأي لحظة من الزر فوق.", CYAN },
         }
         for i, li in ipairs(stInfo) do
             local lt = makeText(tree, li[1], math.floor(15 * u), li[2])
@@ -1149,37 +1171,39 @@ local function rebuildScreen(netState, prof, gs)
         drawNote(fy + math.floor(304 * u))
 
     elseif screen == "PROFILE" then
-        local profW = math.min(math.floor(620 * u), math.floor(vw * 0.46))
+        local profW = math.min(math.floor(640 * u), math.floor(vw * 0.47))
         panelW = profW
-        local fy = math.floor(86 * u)
-        local pGap = math.floor(54 * u)
-        local frameH = math.floor(114 * u) + 6 * pGap + math.floor(42 * u)
+        local fy = math.floor(72 * u)
+        local pGap = math.floor(49 * u)
+        local frameH = math.floor(114 * u) + 7 * pGap + math.floor(42 * u)
         drawFrame(fy, frameH, "ملفي والشخصية والإعدادات")
 
         local sub = makeText(tree, string.format("Lv.%d (%s)  ·  معاينة ثلاثية الأبعاد مباشرة على اليمين ▶", lv, rtitle), smallFont, GOLD)
-        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
+        if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(64 * u)) end
 
-        local y0 = fy + math.floor(104 * u)
+        local isOpenEd = (prof.unlockHidden ~= false)
+        local y0 = fy + math.floor(102 * u)
         addRow(y0 + 0 * pGap, "الشخصية:  ◀  " .. (charObj and charObj.nameAr or "نيكي") .. "  ▶", "CYCLE_CHAR", 1, true)
         addRow(y0 + 1 * pGap, "اسم اللاعب:  " .. (prof.name ~= "" and prof.name or "Player") .. "  [تعديل]", "OPEN_NAME_FROM_PROFILE", nil, true)
-        addRow(y0 + 2 * pGap, "أسماء اللاعبين خلف الجدران:  " .. onOffLabel(prof.showThroughWalls), "TOGGLE_WALLTAG", nil, true)
-        addRow(y0 + 3 * pGap, "اختبار الصوت  (طووووط!)", "TEST_HORN", nil, true)
-        addRow(y0 + 4 * pGap, "فحص تحديثات المود  (v" .. ipc.MOD_VERSION .. ")", "CHECK_UPDATE", nil, true)
-        addRow(y0 + 5 * pGap, "◀  رجوع", connected and "GO_LOBBY" or "GO_HOME", nil, true)
-        drawNote(y0 + 6 * pGap + math.floor(4 * u))
+        addRow(y0 + 2 * pGap, "وضع اللعبة:  " .. (isOpenEd and "🔓 فتح الأشياء المخفية" or "🏠 الوضع الأصلي"), "TOGGLE_EDITION", nil, true)
+        addRow(y0 + 3 * pGap, "أسماء اللاعبين خلف الجدران:  " .. onOffLabel(prof.showThroughWalls), "TOGGLE_WALLTAG", nil, true)
+        addRow(y0 + 4 * pGap, "اختبار الصوت  (طووووط!)", "TEST_HORN", nil, true)
+        addRow(y0 + 5 * pGap, "فحص وتحديث لايف  (v" .. ipc.MOD_VERSION .. ")", "CHECK_UPDATE", nil, true)
+        addRow(y0 + 6 * pGap, "◀  رجوع", connected and "GO_LOBBY" or "GO_HOME", nil, true)
+        drawNote(y0 + 7 * pGap + math.floor(4 * u))
 
     elseif screen == "ROOM_CFG" then
         local cfgW = math.min(math.floor(720 * u), math.floor(vw * 0.52))
         panelW = cfgW
-        local fy = math.floor(56 * u)
+        local fy = math.floor(48 * u)
         local innerX = leftX + math.floor(34 * u)
         local innerW = cfgW - math.floor(68 * u)
-        local cfgRowH = math.floor(44 * u)
-        local cfgGap  = math.floor(52 * u)
+        local cfgRowH = math.floor(40 * u)
+        local cfgGap  = math.floor(45 * u)
         local titleStr = cfgCreateMode
-            and "إنشاء غرفة خاصة  —  إعدادات متقدمة"
+            and "إنشاء غرفة أونلاين  (عامة / خاصة + إعدادات)"
             or  "إعدادات الغرفة المتقدمة  (مباشر)"
-        drawFrame(fy, math.floor(600 * u), titleStr)
+        drawFrame(fy, math.floor(612 * u), titleStr)
 
         -- 3 Clean Horizontal Section Tabs!
         local tabY = fy + math.floor(66 * u)
@@ -1227,14 +1251,16 @@ local function rebuildScreen(netState, prof, gs)
             and "عشوائي عند البدء"
             or  ((gs.neighborName and gs.neighborName ~= "") and gs.neighborName or cfg.neighborPick)
         local roundStr = (cfg.roundMin == 0) and "مفتوح بدون وقت" or (tostring(cfg.roundMin or 3) .. " دقائق")
+        local visStr = (cfg.roomVisibility == "PUBLIC") and "🌐 عامة (تظهر للكل)" or "🔒 خاصة (بكود دعوة فقط)"
 
         if cfgTab == 1 then
-            addCfgRow(0, "الطور:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "mode")
-            addCfgRow(1, "الأكت (الماب):  ◀  " .. stg.nameAr .. "  ▶", "stageIdx")
-            addCfgRow(2, "تعيين الجار (PvP):  ◀  " .. nghDisplay .. "  ▶", "neighbor")
-            addCfgRow(3, "مدة الجولة:  ◀  " .. roundStr .. "  ▶", "roundMin")
-            addCfgRow(4, "وقت التخبي (غميضة):  ◀  " .. tostring(cfg.hideSec or 25) .. " ثانية  ▶", "hideSec")
-            addCfgRow(5, "تبديل الجار تلقائياً كل جولة:  ◀  " .. onOffLabel(cfg.autoSwap) .. "  ▶", "autoSwap")
+            addCfgRow(0, "نوع الغرفة:  ◀  " .. visStr .. "  ▶", "roomVisibility")
+            addCfgRow(1, "الطور:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "mode")
+            addCfgRow(2, "الأكت (الماب):  ◀  " .. stg.nameAr .. "  ▶", "stageIdx")
+            addCfgRow(3, "تعيين الجار (PvP):  ◀  " .. nghDisplay .. "  ▶", "neighbor")
+            addCfgRow(4, "مدة الجولة:  ◀  " .. roundStr .. "  ▶", "roundMin")
+            addCfgRow(5, "وقت التخبي (غميضة):  ◀  " .. tostring(cfg.hideSec or 25) .. " ثانية  ▶", "hideSec")
+            addCfgRow(6, "تبديل الجار تلقائياً:  ◀  " .. onOffLabel(cfg.autoSwap) .. "  ▶", "autoSwap")
         elseif cfgTab == 2 then
             addCfgRow(0, "سرعة اللاعبين:  ◀  " .. spdLabel(cfg.playerSpd or 395, 395) .. "  ▶", "playerSpd")
             addCfgRow(1, "سرعة الجار (PvP):  ◀  " .. spdLabel(cfg.neighborSpd or 485, 485) .. "  ▶", "neighborSpd")
@@ -1252,12 +1278,14 @@ local function rebuildScreen(netState, prof, gs)
         end
 
         -- Clean Bottom 2-Button Action Bar (Confirm/Create + Back)
-        local actY = fy + math.floor(472 * u)
-        local actH = math.floor(48 * u)
+        local actY = fy + math.floor(478 * u)
+        local actH = math.floor(46 * u)
         local primW = math.floor(innerW * 0.66)
         local backW = innerW - primW - math.floor(14 * u)
-        local primLbl = cfgCreateMode and "▶  إنشاء الغرفة بهذه الإعدادات" or "✓  حفظ ومزامنة للجميع"
-        local pBtn, pTb, pBg = addButton(tree, canvas, innerX, actY, primW, actH, primLbl, math.floor(19 * u), true, true, true)
+        local primLbl = cfgCreateMode
+            and ((cfg.roomVisibility == "PUBLIC") and "▶  إنشاء غرفة عامة بهذه الإعدادات" or "▶  إنشاء غرفة خاصة بهذه الإعدادات")
+            or  "✓  حفظ ومزامنة للجميع"
+        local pBtn, pTb, pBg = addButton(tree, canvas, innerX, actY, primW, actH, primLbl, math.floor(18 * u), true, true, true)
         if pBtn then
             buttons[#buttons + 1] = {
                 btn = pBtn, tb = pTb, bgImg = pBg,
@@ -1273,18 +1301,18 @@ local function rebuildScreen(netState, prof, gs)
                 arg = nil, enabled = true, wasPressed = false, pinnedActive = false,
             }
         end
-        drawNote(fy + math.floor(534 * u))
+        drawNote(fy + math.floor(538 * u))
 
         -- Right-Hand Live Summary Card showing ALL 3 sections at a glance!
-        local rx, ry, rw, rh = rightCardRect(cfgW, fy + math.floor(24 * u), math.floor(555 * u))
+        local rx, ry, rw, rh = rightCardRect(cfgW, fy + math.floor(24 * u), math.floor(565 * u))
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
         local sTitle = makeText(tree, "ملخص إعدادات الغرفة", math.floor(21 * u), GOLD)
-        if sTitle then addToCanvas(canvas, sTitle, rx + math.floor(26 * u), ry + math.floor(22 * u)) end
+        if sTitle then addToCanvas(canvas, sTitle, rx + math.floor(26 * u), ry + math.floor(20 * u)) end
 
         local sumLines = {
-            { "[1] القواعد والأطوار", GOLD },
-            { "  • الطور: " .. modeLabel(cfg.mode), WHITE },
-            { "  • الأكت: " .. stg.nameAr, WHITE },
+            { "[1] القواعد والخصوصية", GOLD },
+            { "  • الخصوصية: " .. visStr, (cfg.roomVisibility == "PUBLIC") and GREEN or CYAN },
+            { "  • الطور: " .. modeLabel(cfg.mode) .. "  ·  الأكت: " .. stg.nameEn, WHITE },
             { "  • الجولة: " .. roundStr .. "  ·  التخبي: " .. tostring(cfg.hideSec or 25) .. "ث", WHITE },
             { "  • الجار: " .. nghDisplay .. (cfg.autoSwap and " (تبديل تلقائي)" or ""), WHITE },
             { "[2] الفيزياء والقدرات", GOLD },
@@ -1317,15 +1345,16 @@ local function rebuildScreen(netState, prof, gs)
         local isPvp = (cfg.mode == "PVP" or cfg.mode == "HIDE" or cfg.mode == "TURBO")
         local inAct = (gs.inAct == true)
 
-        local fy = math.floor(58 * u)
-        local lobRowH = math.floor(42 * u)
-        local lobGap  = math.floor(49 * u)
-        local y0 = fy + math.floor(150 * u)
-        local frameH = (y0 - fy) + 7 * lobGap + math.floor(54 * u)
-        drawFrame(fy, frameH, "لوبي " .. modeShort(cfg.mode) .. "  |  " .. (isHost and "المضيف" or "متصل"))
+        local fy = math.floor(50 * u)
+        local lobRowH = math.floor(39 * u)
+        local lobGap  = math.floor(44 * u)
+        local y0 = fy + math.floor(144 * u)
+        local frameH = (y0 - fy) + 8 * lobGap + math.floor(50 * u)
+        local isPubRoom = (cfg.roomVisibility == "PUBLIC") or (netState and netState.roomId == ipc.OFFICIAL_ROOM_ID)
+        drawFrame(fy, frameH, "لوبي " .. modeShort(cfg.mode) .. "  |  " .. (isPubRoom and "🌐 عامة" or "🔒 خاصة"))
 
-        local codeLine = makeText(tree, "كود الغرفة:  " .. invCode, math.floor(26 * u), GOLD)
-        if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(64 * u)) end
+        local codeLine = makeText(tree, "كود الغرفة:  " .. invCode .. "   " .. (isPubRoom and "[🌐 عامة]" or "[🔒 خاصة]"), math.floor(24 * u), GOLD)
+        if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(62 * u)) end
 
         local statusLine, statusColor
         if st == "CONNECTING" then
@@ -1339,14 +1368,14 @@ local function rebuildScreen(netState, prof, gs)
         end
         local stT = makeText(tree, statusLine, math.floor(14 * u), statusColor)
         if stT then
-            addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(110 * u))
+            addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(104 * u))
             lobbyStatusTb = stT
             lobbyLastStatusStr = statusLine
         end
 
         local function addLobRow(idx, labelStr, act, arg, enabled)
             local en = (enabled ~= false)
-            local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y0 + idx * lobGap, lobW - math.floor(68 * u), lobRowH, labelStr, math.floor(19 * u), en, false, false)
+            local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y0 + idx * lobGap, lobW - math.floor(68 * u), lobRowH, labelStr, math.floor(18 * u), en, false, false)
             if btn then
                 buttons[#buttons + 1] = { btn = btn, tb = tb, bgImg = bgImg, label = labelStr, act = act, arg = arg, enabled = en, wasPressed = false, pinnedActive = false }
             end
@@ -1364,20 +1393,21 @@ local function rebuildScreen(netState, prof, gs)
             startAct = "START_ACT"
         end
 
-        -- Clean 7 buttons (1 crisp action per button: Start, 15 Maps, Quick Mode, Advanced Settings, Copy, Tools/Profile, Leave!)
-        local lobRowH = math.floor(42 * u)
-        local lobGap  = math.floor(49 * u)
+        -- Clean 8 single-purpose Lobby buttons (zero miswired actions!)
+        local isOpenEd = (prof.unlockHidden ~= false)
+        local canEditVis = (st == "IN") and (netState and netState.roomId ~= ipc.OFFICIAL_ROOM_ID) and (isHost or gs.isAuthority)
         addLobRow(0, startLbl, startAct, nil, st == "IN")
-        addLobRow(1, "🗺️  تغيير المرحلة (15 ماب: " .. stg.nameEn .. ")", "OPEN_STAGES", nil, true)
+        addLobRow(1, "🗺️  تغيير المرحلة (" .. (isOpenEd and "15 ماب: " or "القصة: ") .. stg.nameEn .. ")", "OPEN_STAGES", nil, true)
         addLobRow(2, "الطور السريع:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "LOBBY_CYCLE_MODE", 1, true)
-        addLobRow(3, "⚙️  إعدادات الغرفة المتقدمة  (3 أقسام · 16 خيار)", "OPEN_ROOM_CFG", nil, true)
-        addLobRow(4, "📋  نسخ الكود (" .. invCode .. ")  ·  🛡️ إصلاحات BODKA", "OPEN_TOOLS", nil, true)
-        addLobRow(5, "👤  ملفي والشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), "OPEN_PROFILE", nil, true)
-        addLobRow(6, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
+        addLobRow(3, "نوع الغرفة:  ◀  " .. (isPubRoom and "🌐 عامة للكل" or "🔒 خاصة بكود") .. "  ▶", "LOBBY_TOGGLE_VIS", 1, canEditVis)
+        addLobRow(4, "⚙️  إعدادات الغرفة المتقدمة  (3 أقسام)", "OPEN_ROOM_CFG", nil, true)
+        addLobRow(5, "📋  نسخ كود الغرفة  (" .. invCode .. ")", "COPY_CODE", nil, invCode ~= ".....")
+        addLobRow(6, "🛡️  مركز إصلاح BODKA  ·  👤 " .. (charObj and charObj.nameEn or "NICKY"), "OPEN_TOOLS", nil, true)
+        addLobRow(7, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
 
-        local escHint = makeText(tree, "ESC للعب  ·  Ctrl+C نسخ الكود  ·  F2 فك التعلّق  ·  G إهداء غرض", math.floor(14 * u), GREY)
-        if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 7 * lobGap + math.floor(2 * u)) end
-        drawNote(y0 + 7 * lobGap + math.floor(24 * u))
+        local escHint = makeText(tree, "ESC للعب  ·  F2 فك التعلّق  ·  G إهداء غرض  ·  H نداء سريع", math.floor(14 * u), GREY)
+        if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 8 * lobGap + math.floor(2 * u)) end
+        drawNote(y0 + 8 * lobGap + math.floor(22 * u))
 
         -- Clean 3-Section Right Card: Rules + Roster + Compact Shortcuts
         local rx, ry, rw, rh = rightCardRect(lobW, fy + math.floor(26 * u), math.floor(545 * u))
@@ -2045,6 +2075,19 @@ function M.tickMenu(netState, prof, callbacks, gs)
             local dir = tonumber(arg) or 1
             if callbacks and callbacks.onCfgOption then callbacks.onCfgOption("mode", dir, true) end
             drawnSig = ""
+        elseif act == "LOBBY_TOGGLE_VIS" then
+            if callbacks and callbacks.onCfgOption then callbacks.onCfgOption("roomVisibility", 1, true) end
+            drawnSig = ""
+        elseif act == "TOGGLE_EDITION" then
+            prof.unlockHidden = not (prof.unlockHidden ~= false)
+            if not prof.unlockHidden then
+                if (prof.charId or 0) >= 4 then prof.charId = 0 end
+                stageTab = 1
+            end
+            ipc.saveProfile(prof)
+            if callbacks and callbacks.onToggleEdition then callbacks.onToggleEdition(prof.unlockHidden) end
+            M.setNote(prof.unlockHidden and "🔓 تم تفعيل وضع فتح الأشياء والمابات المخفية (15 ماب) ✓" or "🏠 تم التبديل للوضع الأصلي الكلاسيكي (القصة فقط) ✓", true)
+            drawnSig = ""
         elseif act == "OPEN_JOIN" then
             screen = "JOIN"; typedText = ""; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "DO_JOIN" then
@@ -2089,7 +2132,8 @@ function M.tickMenu(netState, prof, callbacks, gs)
             if callbacks and callbacks.onGiveItem then callbacks.onGiveItem() end
         elseif act == "CYCLE_CHAR" then
             local dir = tonumber(arg) or 1
-            prof.charId = ((prof.charId or 0) + dir) % puppet.CHAR_COUNT
+            local maxC = (prof.unlockHidden == false) and 4 or puppet.CHAR_COUNT
+            prof.charId = ((prof.charId or 0) + dir) % maxC
             ipc.saveProfile(prof)
             M.setNote("الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي") .. " ✓", true)
             drawnSig = ""
@@ -2178,6 +2222,10 @@ function M.tickMenu(netState, prof, callbacks, gs)
                         doAction("CYCLE_CHAR", dir)
                     elseif b.act == "LOBBY_CYCLE_MODE" then
                         doAction("LOBBY_CYCLE_MODE", dir)
+                    elseif b.act == "LOBBY_TOGGLE_VIS" then
+                        doAction("LOBBY_TOGGLE_VIS", dir)
+                    elseif b.act == "TOGGLE_EDITION" then
+                        doAction("TOGGLE_EDITION", dir)
                     elseif screen == "ROOM_CFG" and (b.act == "CREATE_CUSTOM_ROOM" or b.act == "SAVE_ROOM_CFG") and selIdx < #buttons then
                         selIdx = selIdx + 1
                     elseif screen == "ROOM_CFG" and (b.act == "GO_HOME" or b.act == "GO_LOBBY") and selIdx > 1 then
@@ -2669,6 +2717,16 @@ function M.onWorldChanged()
     lastStyledSel = -1
     lastInjHover = nil
     destroyPreview()
+end
+
+-- Clean full teardown for Zero-Restart In-Game Hot-Reload (leaves ZERO ghost widgets!)
+function M.shutdownForReload()
+    menuOpen = false
+    screen = "CLOSED"
+    drawnSig = ""
+    buttons = {}
+    activeTextBox = nil
+    M.onWorldChanged()
 end
 
 return M

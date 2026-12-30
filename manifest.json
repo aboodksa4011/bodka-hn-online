@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "2.0.1",
-    "notes":  "Silent auto-synced custom wall paintings, posters \u0026 street signs artwork"
+    "version":  "2.0.2",
+    "notes":  "Fix UE 4.20 DynamicMaterialInstance so all 53+ paintings, posters \u0026 street signs show custom artwork live"
 }

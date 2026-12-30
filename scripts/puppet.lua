@@ -1007,7 +1007,7 @@ function M.applyCustomWallArt()
                                         local matKey = tostring(objAddr(mat)) .. ":" .. paramName
                                         local mid = artMatCache[matKey]
                                         if not isValidObj(mid) then
-                                            local okD, dmi = pcall(function() return smc:CreateDynamicMaterialInstance(mi, mat) end)
+                                            local okD, dmi = pcall(function() return smc:CreateAndSetMaterialInstanceDynamicFromMaterial(mi, mat) end)
                                             if okD and isValidObj(dmi) then
                                                 pcall(function() dmi:SetTextureParameterValue(FName(paramName), customArtTex) end)
                                                 artMatCache[matKey] = dmi

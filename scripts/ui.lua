@@ -575,6 +575,10 @@ local previewPuppet = nil
 local previewSpin = 0.0
 local cursorForcedByUs = false
 local hiddenNativeMenu = nil
+local lobbyStatusTb = nil
+local lobbyLastStatusStr = ""
+local mouseHeldLatch = false
+local lastMouseClickAt = 0.0
 
 local function lockMenuInput(enable)
     local pc = puppet.getPlayerController(true)
@@ -706,6 +710,8 @@ function M.open(targetScreen, prof)
     menuOpen = true
     selIdx = 1
     drawnSig = ""
+    mouseHeldLatch = true
+    lastMouseClickAt = os.clock()
     setMouseForMenu(true)
     ipc.log("Opened BODKA Online UI screen=" .. tostring(screen))
 end
@@ -716,6 +722,9 @@ function M.close()
     drawnSig = ""
     buttons = {}
     activeTextBox = nil
+    lobbyStatusTb = nil
+    lobbyLastStatusStr = ""
+    mouseHeldLatch = false
     destroyPreview()
     if isOverlayAlive(menuOv) then
         pcall(function()
@@ -759,6 +768,8 @@ local function rebuildScreen(netState, prof, gs)
     pcall(function() ov.canvas:ClearChildren() end)
     buttons = {}
     activeTextBox = nil
+    lobbyStatusTb = nil
+    lobbyLastStatusStr = ""
 
     local vw, vh = getViewportScaledSize()
     local u = vh / 1080.0
@@ -1042,13 +1053,13 @@ local function rebuildScreen(netState, prof, gs)
         local tabGap = math.floor(10 * u)
         local tabW = math.floor((innerW - tabGap * 2) / 3)
         local tabs = {
-            { idx = 1, label = "1. القواعد والأطوار" },
-            { idx = 2, label = "2. الفيزياء والقدرات" },
-            { idx = 3, label = "3. العالم والذكاء" },
+            { idx = 1, label = "1. القواعد" },
+            { idx = 2, label = "2. الفيزياء" },
+            { idx = 3, label = "3. العالم" },
         }
         for i, tbInfo in ipairs(tabs) do
             local tx = innerX + (i - 1) * (tabW + tabGap)
-            local btn, tb, bgImg = addButton(tree, canvas, tx, tabY, tabW, tabH, tbInfo.label, math.floor(16 * u), true, true, true)
+            local btn, tb, bgImg = addButton(tree, canvas, tx, tabY, tabW, tabH, tbInfo.label, math.floor(17 * u), true, true, true)
             if btn then
                 buttons[#buttons + 1] = {
                     btn = btn, tb = tb, bgImg = bgImg,
@@ -1193,7 +1204,11 @@ local function rebuildScreen(netState, prof, gs)
             statusLine, statusColor = "انقطع الاتصال — جاري إعادة المحاولة...", RED
         end
         local stT = makeText(tree, statusLine, math.floor(14 * u), statusColor)
-        if stT then addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(110 * u)) end
+        if stT then
+            addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(110 * u))
+            lobbyStatusTb = stT
+            lobbyLastStatusStr = statusLine
+        end
 
         local function addLobRow(idx, labelStr, act, arg, enabled)
             local en = (enabled ~= false)
@@ -1211,33 +1226,29 @@ local function rebuildScreen(netState, prof, gs)
             startAct = "START_ACT"
         end
 
-        -- ONLY 6 ultra-clean buttons (1 smart button per job, ZERO clutter!)
+        -- ONLY 6 ultra-clean buttons (1 smart button per job, ZERO clutter, PROFILE always reachable!)
         addLobRow(0, startLbl, startAct, nil, st == "IN")
         addLobRow(1, "الطور السريع:  ◀  " .. modeLabel(cfg.mode) .. "  ▶", "LOBBY_CYCLE_MODE", 1, true)
         addLobRow(2, "★  إعدادات الغرفة المتقدمة  (3 أقسام · 16 خيار)", "OPEN_ROOM_CFG", nil, true)
         addLobRow(3, "نسخ كود الغرفة:  " .. invCode, "COPY_CODE", nil, invCode ~= ".....")
-        if inAct and cfg.trade then
-            addLobRow(4, "إهداء الغرض بيدك لخويك  (G)", "GIVE_ITEM", nil, #peers > 0)
-        else
-            addLobRow(4, "ملفي والشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), "OPEN_PROFILE", nil, true)
-        end
+        addLobRow(4, "ملفي والشخصية:  " .. (charObj and charObj.nameAr or "نيكي"), "OPEN_PROFILE", nil, true)
         addLobRow(5, "✕  مغادرة الغرفة", "LEAVE_ROOM", nil, true)
 
-        local escHint = makeText(tree, "اضغط ESC للعودة للعب مباشرة", math.floor(14 * u), GREY)
+        local escHint = makeText(tree, "اضغط ESC للعودة للعب مباشرة  ·  G لإهداء الغرض لخويك", math.floor(14 * u), GREY)
         if escHint then addToCanvas(canvas, escHint, leftX + math.floor(38 * u), y0 + 6 * lobGap + math.floor(4 * u)) end
         drawNote(y0 + 6 * lobGap + math.floor(26 * u))
 
         -- Clean 3-Section Right Card: Rules + Roster + Compact Shortcuts
-        local rx, ry, rw, rh = rightCardRect(lobW, fy + math.floor(26 * u), math.floor(540 * u))
+        local rx, ry, rw, rh = rightCardRect(lobW, fy + math.floor(26 * u), math.floor(545 * u))
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
 
-        -- Section 1: Active Room Rules Summary
+        -- Section 1: Active Room Rules Summary (compact 2-line layout, zero horizontal clipping!)
         local rRulesT = makeText(tree, "إعدادات الغرفة الحالية:", math.floor(18 * u), GOLD)
         if rRulesT then addToCanvas(canvas, rRulesT, rx + math.floor(26 * u), ry + math.floor(20 * u)) end
-        local rLine1 = makeText(tree, string.format("%s  ·  %s  ·  %s",
-            modeShort(cfg.mode), stg.nameEn, (cfg.roundMin == 0) and "وقت مفتوح" or (tostring(cfg.roundMin) .. "د")), math.floor(15 * u), CYAN)
-        local rLine2 = makeText(tree, string.format("سرعة %d  ·  قفز %.1fx  ·  AI: %s  ·  رادار: %s",
-            cfg.playerSpd or 395, cfg.jumpMult or 1.0, aiLabel(cfg.aiMode), radarLabel(cfg.radar)), math.floor(14 * u), WHITE)
+        local rLine1 = makeText(tree, string.format("%s · %s · %s",
+            modeShort(cfg.mode), stg.nameEn, (cfg.roundMin == 0) and "مفتوح" or (tostring(cfg.roundMin) .. "د")), math.floor(15 * u), CYAN)
+        local rLine2 = makeText(tree, string.format("سرعة %d · قفز %.1fx · AI: %s",
+            cfg.playerSpd or 395, cfg.jumpMult or 1.0, (cfg.aiMode == "OFF") and "مغلق" or ((cfg.aiMode == "NORMAL") and "عادي" or "ذكي")), math.floor(14 * u), WHITE)
         if rLine1 then addToCanvas(canvas, rLine1, rx + math.floor(26 * u), ry + math.floor(50 * u)) end
         if rLine2 then addToCanvas(canvas, rLine2, rx + math.floor(26 * u), ry + math.floor(74 * u)) end
 
@@ -1940,6 +1951,19 @@ function M.tickMenu(netState, prof, callbacks, gs)
                         doAction("CFG_TAB", nxtTab)
                     end
                 end
+            elseif tok == "LCLICK" then
+                if (now - lastMouseClickAt) >= 0.22 then
+                    for i, b in ipairs(buttons) do
+                        local okH, hov = pcall(function() return isObj(b.btn) and b.btn:IsHovered() end)
+                        if okH and hov and b.enabled then
+                            selIdx = i
+                            lastMouseClickAt = now
+                            mouseHeldLatch = true
+                            doAction(b.act, b.arg)
+                            break
+                        end
+                    end
+                end
             elseif tok == "ENTER" then
                 local b = buttons[selIdx]
                 if b and b.enabled then doAction(b.act, b.arg) end
@@ -2005,12 +2029,12 @@ function M.tickMenu(netState, prof, callbacks, gs)
         return
     end
 
-    -- Rebuild UMG screen only when state/text/roster/cfg changed
+    -- Rebuild UMG screen ONLY when layout/roster/cfg actually changed (NEVER on ping jitter or EditableTextBox creation!)
     local vw, vh = getViewportScaledSize()
     local peerSig = ""
     if netState and netState.peers then
         for _, p in ipairs(netState.peers) do
-            peerSig = peerSig .. p.id .. p.name .. tostring(p.charId) .. tostring(p.mapName) .. tostring(math.floor((p.ping or 0) / 5))
+            peerSig = peerSig .. p.id .. p.name .. tostring(p.charId) .. tostring(p.mapName)
         end
     end
     local c = gs.cfg or {}
@@ -2025,7 +2049,7 @@ function M.tickMenu(netState, prof, callbacks, gs)
     }, ":")
     local sig = table.concat({
         screen,
-        (activeTextBox ~= nil) and "" or typedText,
+        (screen == "NAME" or screen == "JOIN") and "" or typedText,
         noteText,
         tostring(noteOk),
         tostring(prof.charId),
@@ -2034,7 +2058,6 @@ function M.tickMenu(netState, prof, callbacks, gs)
         netState and netState.status or "",
         netState and tostring(netState.isHost) or "",
         netState and netState.inviteCode or "",
-        netState and tostring(math.floor((netState.ping or 0) / 5)) or "",
         netState and netState.colo or "",
         netState and netState.err or "",
         peerSig,
@@ -2057,9 +2080,19 @@ function M.tickMenu(netState, prof, callbacks, gs)
         else
             drawnSig = ""
         end
+    elseif screen == "LOBBY" and isObj(lobbyStatusTb) and netState and netState.status == "IN" then
+        -- Live-update Lobby ping text IN-PLACE with ZERO canvas clear or button flicker!
+        local authTag = gs.isAuthority and "قائد التزامن" or "متزامن"
+        local liveStr = string.format("متصل ✓ | %dms (%s) | %s | جولة %d · صيدات %d",
+            netState.ping or 0, netState.colo or "EDGE", authTag, gs.roundNum or 1, gs.catchScore or 0)
+        if liveStr ~= lobbyLastStatusStr then
+            lobbyLastStatusStr = liveStr
+            pcall(function() lobbyStatusTb:SetText(toFText(liveStr)) end)
+        end
     end
 
-    -- Mouse hover & click detection on every button in our Online menu!
+    -- Mouse hover & single-edge click detection (global mouseHeldLatch prevents double-firing across screen rebuilds!)
+    local anyPressed = false
     for i, b in ipairs(buttons) do
         local okB, hov, prs = pcall(function()
             if not isObj(b.btn) then return false, false end
@@ -2067,14 +2100,19 @@ function M.tickMenu(netState, prof, callbacks, gs)
         end)
         if okB then
             if hov and b.enabled then selIdx = i end
-            if prs and b.enabled and (not b.wasPressed) then
-                b.wasPressed = true
-                doAction(b.act, b.arg)
-                break
-            elseif not prs then
-                b.wasPressed = false
+            if prs then
+                anyPressed = true
+                if b.enabled and (not mouseHeldLatch) and (now - lastMouseClickAt) >= 0.25 then
+                    mouseHeldLatch = true
+                    lastMouseClickAt = now
+                    doAction(b.act, b.arg)
+                    break
+                end
             end
         end
+    end
+    if not anyPressed then
+        mouseHeldLatch = false
     end
 
     -- Update selection highlight brushes ONLY when selection actually changed (zero per-frame UMG churn!)
@@ -2096,6 +2134,9 @@ function M.onWorldChanged()
     drawnSig = ""
     buttons = {}
     activeTextBox = nil
+    lobbyStatusTb = nil
+    lobbyLastStatusStr = ""
+    mouseHeldLatch = false
     hiddenNativeMenu = nil
     menuOv = nil
     hudOv = nil

@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "3.1.0",
-    "notes":  "v3.1.0 Clean Tabbed Menus + 3-Section Advanced Custom Room Creator (16 Live-Synced Settings) + Turbo Mode + Free-Roam AI OFF"
+    "version":  "3.1.1",
+    "notes":  "v3.1.1 Zero-Flicker Lobby Ping Update, Single-Edge Mouse Click Latch + LMB Hook, Zero TextBox Refocus Bug, Profile Always in Lobby, Rock-Solid Guest AI Lock"
 }

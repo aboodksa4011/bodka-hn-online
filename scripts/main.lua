@@ -288,6 +288,14 @@ bindMenuKey("LT",  Key and Key.LEFT_ARROW,  "LEFT")
 bindMenuKey("RT",  Key and Key.RIGHT_ARROW, "RIGHT")
 bindMenuKey("ENT", Key and Key.RETURN,      "ENTER")
 bindMenuKey("ESC", Key and Key.ESCAPE,      "BACK")
+if Key and Key.LEFT_MOUSE_BUTTON then
+    local okM = pcall(function()
+        RegisterKeyBind(Key.LEFT_MOUSE_BUTTON, function()
+            if ui.isOpen() then queueKey("LCLICK") end
+        end)
+    end)
+    if okM then regKeys[#regKeys + 1] = "LMB" end
+end
 ipc.log("Registered hotkeys: " .. table.concat(regKeys, ", "))
 
 -- Local-only startup health check (ZERO network blocking!)

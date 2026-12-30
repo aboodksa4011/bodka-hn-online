@@ -1561,6 +1561,8 @@ end
 -- Includes 20Hz ultra-fast Neighbor sync + Smart 2-Player Co-op AI Targeting!
 local lastAiRetarget = 0
 local lastAiCatchAt  = 0
+local lastGuestAiStopAt = 0
+local lastSosedSentX, lastSosedSentY, lastSosedSentYaw = 0, 0, 0
 
 function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap, opts)
     opts = opts or {}
@@ -1624,26 +1626,33 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
                     end)
                 end
 
-                -- Authority broadcasts live AI Neighbor at 20 Hz (or 11 Hz in LITE) with velocity for ZERO-lag guest sync!
+                -- Authority broadcasts live AI Neighbor at 20 Hz when moving (4 Hz when idle) with velocity for ZERO-lag guest sync!
                 if now - lastSosedSend >= sosedSendInt then
-                    lastSosedSend = now
                     pcall(function()
                         local loc = s:K2_GetActorLocation()
                         local rot = s:K2_GetActorRotation()
                         local vel = s:GetVelocity()
                         local vx, vy = vel and (vel.X or 0) or 0, vel and (vel.Y or 0) or 0
                         local spd = math.sqrt(vx*vx + vy*vy)
-                        local st = 0
-                        pcall(function() st = tonumber(s:GetState()) or 0 end)
                         if loc and rot then
-                            ipc.sendEvent(string.format("NGH:%.1f:%.1f:%.1f:%.1f:%.0f:%.0f:%.0f:%d",
-                                loc.X, loc.Y, loc.Z, rot.Yaw, vx, vy, spd, st))
+                            local moved = (math.abs(loc.X - lastSosedSentX) > 4.0) or (math.abs(loc.Y - lastSosedSentY) > 4.0) or (math.abs(rot.Yaw - lastSosedSentYaw) > 2.5) or (spd > 15.0)
+                            if moved or (now - lastSosedSend >= 0.25) then
+                                lastSosedSend = now
+                                lastSosedSentX, lastSosedSentY, lastSosedSentYaw = loc.X, loc.Y, rot.Yaw
+                                local st = 0
+                                pcall(function() st = tonumber(s:GetState()) or 0 end)
+                                ipc.sendEvent(string.format("NGH:%.1f:%.1f:%.1f:%.1f:%.0f:%.0f:%.0f:%d",
+                                    loc.X, loc.Y, loc.Z, rot.Yaw, vx, vy, spd, st))
+                            end
                         end
                     end)
                 end
             elseif sosedTarget and (now - sosedTarget.t) < 2.5 then
-                -- Guest stops local AI from fighting Authority & smoothly extrapolates + interpolates the real BP_Sosed_C!
-                if not sosedAiStopped then stopLocalSosedAI(s) end
+                -- Guest stops local AI (and re-asserts every 1.2s so Blueprint Sight never wakes up local AI!)
+                if (not sosedAiStopped) or (now - lastGuestAiStopAt >= 1.2) then
+                    lastGuestAiStopAt = now
+                    stopLocalSosedAI(s)
+                end
                 pcall(function()
                     local loc = s:K2_GetActorLocation()
                     local rot = s:K2_GetActorRotation()

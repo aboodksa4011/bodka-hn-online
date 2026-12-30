@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "3.3.0",
-    "notes":  "Fix UE4SS UObject::GetWorld 0x4bddae crash on Act1/OpenLevel transition + clean UMG teardown"
+    "version":  "3.4.0",
+    "notes":  "Zero-crash OpenLevel fix + Secret F6x7 F3x2 Admin Menu + 6s Fullscreen Photo Scare"
 }

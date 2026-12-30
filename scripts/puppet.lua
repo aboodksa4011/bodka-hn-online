@@ -1862,4 +1862,159 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
     end
 end
 
+-- ============================================================================
+-- BODKA SECRET HACKER / ADMIN SANDBOX POWERS (v3.4.0 — 100% GC-Safe!)
+-- ============================================================================
+function M.setHackFly(enabled)
+    local p = M.localPlayer()
+    if not p then return false end
+    local ok = pcall(function()
+        local cm = p.CharacterMovement
+        if isValidObj(cm) then
+            if enabled then
+                cm:SetMovementMode(5) -- MOVE_Flying
+                cm.MaxFlySpeed = 1250.0
+                cm.BrakingDecelerationFlying = 2400.0
+                cm.GravityScale = 0.0
+            else
+                cm:SetMovementMode(1) -- MOVE_Walking
+                cm.GravityScale = 1.0
+            end
+        end
+    end)
+    return ok == true
+end
+
+function M.hackFlyStep(dz)
+    local p = M.localPlayer()
+    if not p or not dz or dz == 0 then return end
+    pcall(function()
+        local loc = p:K2_GetActorLocation()
+        if loc then
+            local hit = {}
+            p:K2_SetActorLocation({ X = loc.X, Y = loc.Y, Z = loc.Z + dz }, false, hit, true)
+        end
+    end)
+end
+
+function M.hackLaunchSelf(vz, vx, vy)
+    local p = M.localPlayer()
+    if not p then return false end
+    pcall(function()
+        p:LaunchCharacter({ X = vx or 0.0, Y = vy or 0.0, Z = vz or 1650.0 }, true, true)
+    end)
+    pcall(function()
+        local loc = p:K2_GetActorLocation()
+        if loc then
+            local hit = {}
+            p:K2_SetActorLocation({ X = loc.X, Y = loc.Y, Z = loc.Z + 180.0 }, false, hit, true)
+        end
+    end)
+    return true
+end
+
+function M.hackBombProps(cx, cy, cz)
+    local count = 0
+    M.playSound2DSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", 1.5, 0.72)
+    M.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 1.2, 0.85)
+    pcall(function()
+        indexWorldObjectsOnce()
+        for _, ent in pairs(flatActorCache) do
+            if isValidObj(ent.obj) and count < 28 then
+                local okL, loc = pcall(function() return ent.obj:K2_GetActorLocation() end)
+                if okL and loc then
+                    local dx = loc.X - (cx or loc.X)
+                    local dy = loc.Y - (cy or loc.Y)
+                    local d = math.sqrt(dx * dx + dy * dy)
+                    if d <= 1600.0 then
+                        local hit = {}
+                        pcall(function()
+                            ent.obj:K2_SetActorLocation({
+                                X = loc.X + (math.random(-260, 260)),
+                                Y = loc.Y + (math.random(-260, 260)),
+                                Z = loc.Z + math.random(220, 620),
+                            }, false, hit, true)
+                        end)
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end)
+    return count
+end
+
+function M.hackChaosHouse()
+    M.playSound2DSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", 1.4, 0.9)
+    M.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.3, 0.95)
+    local hits = 0
+    pcall(function()
+        indexWorldObjectsOnce()
+        for k, ent in pairs(doorCache) do
+            if isValidObj(ent.obj) then
+                pcall(function()
+                    local st = tonumber(ent.obj:GetDoorState()) or 0
+                    local nxt = (st == 0) and 1 or 0
+                    ent.obj:SetDoorState(nxt)
+                    ent.state = nxt
+                    ipc.sendEvent(string.format("DR:%s:%d", k, nxt))
+                    hits = hits + 1
+                end)
+            end
+        end
+        for k, ent in pairs(windowCache) do
+            if isValidObj(ent.obj) then
+                pcall(function()
+                    ent.obj.bCrashed1 = true
+                    if isValidObj(ent.obj.GlassMesh1) then ent.obj.GlassMesh1:SetVisibility(false, true) end
+                    ent.crashed = 1
+                    ipc.sendEvent(string.format("WN:%s:1:%d", k, ent.boarded or 0))
+                    hits = hits + 1
+                end)
+            end
+        end
+        for k, ent in pairs(lockCache) do
+            if isValidObj(ent.obj) then
+                pcall(function()
+                    ent.obj:Open()
+                    ent.opened = 1
+                    ipc.sendEvent(string.format("LK:%s:1", k))
+                    hits = hits + 1
+                end)
+            end
+        end
+    end)
+    return hits
+end
+
+function M.hackTeleportNeighborTo(x, y, z)
+    local s = getCachedSosed()
+    if not isValidObj(s) then return false end
+    local ok = pcall(function()
+        local hit = {}
+        s:K2_SetActorLocation({ X = x, Y = y, Z = (z or 0) + 100.0 }, false, hit, true)
+    end)
+    return ok == true
+end
+
+function M.hackRepelNeighborFromMe()
+    local s = getCachedSosed()
+    local p = M.localPlayer()
+    if not isValidObj(s) or not isValidObj(p) then return end
+    pcall(function()
+        local sl = s:K2_GetActorLocation()
+        local pl = p:K2_GetActorLocation()
+        if sl and pl then
+            local dx, dy = sl.X - pl.X, sl.Y - pl.Y
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d < 360.0 then
+                local nx = (d > 1) and (dx / d) or 1.0
+                local ny = (d > 1) and (dy / d) or 0.0
+                local hit = {}
+                s:K2_SetActorLocation({ X = pl.X + nx * 1200.0, Y = pl.Y + ny * 1200.0, Z = sl.Z + 40.0 }, false, hit, true)
+            end
+        end
+    end)
+end
+
 return M

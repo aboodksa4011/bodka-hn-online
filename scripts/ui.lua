@@ -2136,6 +2136,221 @@ function M.tickMenu(netState, prof, callbacks, gs)
     tickCharPreview(prof)
 end
 
+-- ============================================================================
+-- SECRET HACKER / ADMIN RIGHT-SIDE TERMINAL OVERLAY + 6s FULLSCREEN PHOTO SCARE
+-- ============================================================================
+local hackOv = nil
+local hackRows = {}
+local hackSelIdx = 1
+local hackLastSig = ""
+
+local scareOv = nil
+local scareUntil = 0
+local scareBuiltWorld = 0
+
+local HACK_BG_DARK  = { R = 0.015, G = 0.035, B = 0.025, A = 0.94 }
+local HACK_BG_ROW   = { R = 0.035, G = 0.075, B = 0.055, A = 0.92 }
+local HACK_BG_SEL   = { R = 0.04,  G = 0.34,  B = 0.18,  A = 0.97 }
+local HACK_BG_DANG  = { R = 0.38,  G = 0.04,  B = 0.08,  A = 0.96 }
+local HACK_NEON_GRN = { R = 0.05,  G = 1.0,   B = 0.52,  A = 1.0 }
+local HACK_NEON_RED = { R = 1.0,   G = 0.22,  B = 0.35,  A = 1.0 }
+local HACK_NEON_CYN = { R = 0.20,  G = 0.92,  B = 1.0,   A = 1.0 }
+
+local HACK_ITEMS = {
+    { id = "ESP",       label = "[ESP] تتبّع شامل (اللاعبين + الجار)",      toggle = "esp",   danger = false },
+    { id = "FLY",       label = "[FLY] طيران حر (Space صعود / Ctrl نزول)",  toggle = "fly",   danger = false },
+    { id = "SPEED",     label = "[SPD] سرعة خارقة + قفزة فضائية",          toggle = "speed", danger = false },
+    { id = "GOD",       label = "[GOD] حصانة كاملة ضد الجار (لا تنمسك)",    toggle = "god",   danger = false },
+    { id = "FULLIMG",   label = "[IMG 6s] فجأة صورة اللوحات للكل 6 ثواني!", toggle = nil,     danger = true  },
+    { id = "JUMPSCARE", label = "[SCARE] جم سكير الجار المرعب للكل!",       toggle = nil,     danger = true  },
+    { id = "KILL_ALL",  label = "[KILL] ذبح / إمساك كل اللاعبين فوراً!",    toggle = nil,     danger = true  },
+    { id = "BOMB",      label = "[BOMB] قنابل وتفجير يطيرون بالسماء!",      toggle = nil,     danger = true  },
+    { id = "CHAOS",     label = "[CHAOS] تخريب البيت (أبواب+شبابيك+أقفال)", toggle = nil,     danger = true  },
+    { id = "BRING",     label = "[TP] سحب كل اللاعبين عندك الآن",           toggle = nil,     danger = false },
+    { id = "TP_NGH",    label = "[NGH] رمي الجار فوق رأس أخوياك!",          toggle = nil,     danger = true  },
+    { id = "FREEZE",    label = "[FRZ] تجميد / فك تجميد كل اللاعبين",       toggle = "frozenOthers", danger = true },
+    { id = "EXIT",      label = "[F3] إيقاف وضع الهاك وإزالة الواجهة",      toggle = nil,     danger = false },
+}
+
+function M.triggerFullScreenImage(durationSec)
+    scareUntil = os.clock() + (tonumber(durationSec) or 6.0)
+    scareBuiltWorld = 0
+    puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 1.8, 1.0)
+    puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.4, 0.92)
+end
+
+function M.tickFullScreenImage()
+    local now = os.clock()
+    if now >= scareUntil or scareUntil <= 0 then
+        if isOverlayAlive(scareOv) then
+            pcall(function()
+                scareOv.canvas:ClearChildren()
+                scareOv.widget:SetVisibility(1)
+            end)
+        end
+        scareBuiltWorld = 0
+        return
+    end
+
+    local w = puppet.getWorld()
+    if not w then return end
+    local wAddr = objAddr(w)
+
+    if (not isOverlayAlive(scareOv)) or scareBuiltWorld ~= wAddr then
+        if isOverlayAlive(scareOv) then
+            pcall(function() scareOv.canvas:ClearChildren(); scareOv.widget:RemoveFromParent() end)
+        end
+        scareOv = createOverlay(250)
+        if not scareOv then return end
+        scareBuiltWorld = wAddr
+        local vw, vh = getViewportScaledSize()
+        local krl = puppet.loadAsset("/Script/Engine.Default__KismetRenderingLibrary")
+        local imgPath = ipc.ensureCustomArtFile()
+        local tex = nil
+        if krl and imgPath then
+            local okT, t = pcall(function() return krl:ImportFileAsTexture2D(w, imgPath) end)
+            if okT and isObj(t) then tex = t end
+        end
+        -- Fullscreen opaque backing + full-bleed photo covering 100% of the screen!
+        local bg = makeWidgetObj(scareOv.tree, "/Script/UMG.Border")
+        if bg then
+            pcall(function() bg:SetBrushColor({ R = 0.0, G = 0.0, B = 0.0, A = 1.0 }); bg:SetVisibility(3) end)
+            addToCanvas(scareOv.canvas, bg, 0, 0, vw, vh)
+        end
+        if isObj(tex) then
+            addImage(scareOv.tree, scareOv.canvas, tex, 0, 0, vw, vh, WHITE)
+        end
+        pcall(function() scareOv.widget:SetVisibility(3) end)
+    end
+end
+
+function M.closeHackMenu()
+    hackLastSig = ""
+    hackRows = {}
+    if isOverlayAlive(hackOv) then
+        pcall(function()
+            hackOv.canvas:ClearChildren()
+            hackOv.widget:SetVisibility(1)
+        end)
+    end
+end
+
+function M.tickHackOverlay(hackState, callbacks, inputs)
+    M.tickFullScreenImage()
+    if not hackState or not hackState.active then
+        M.closeHackMenu()
+        return
+    end
+
+    -- Process keyboard controls for the right-side hacker panel (UP / DOWN / ENTER / RIGHT)
+    if inputs and #inputs > 0 and (not menuOpen) then
+        for _, tok in ipairs(inputs) do
+            if tok == "UP" then
+                hackSelIdx = ((hackSelIdx - 2) % #HACK_ITEMS) + 1
+                hackLastSig = ""
+            elseif tok == "DOWN" then
+                hackSelIdx = (hackSelIdx % #HACK_ITEMS) + 1
+                hackLastSig = ""
+            elseif tok == "ENTER" or tok == "RIGHT" then
+                local it = HACK_ITEMS[hackSelIdx]
+                if it and callbacks and callbacks.onHackAction then
+                    callbacks.onHackAction(it.id)
+                    hackLastSig = ""
+                end
+            end
+        end
+    end
+
+    if not hackState.active then
+        M.closeHackMenu()
+        return
+    end
+
+    local sig = string.format("%d|%d|%d|%d|%d|%d",
+        hackSelIdx,
+        hackState.esp and 1 or 0,
+        hackState.fly and 1 or 0,
+        hackState.speed and 1 or 0,
+        hackState.god and 1 or 0,
+        hackState.frozenOthers and 1 or 0
+    )
+    if isOverlayAlive(hackOv) and sig == hackLastSig then return end
+    hackLastSig = sig
+
+    if not isOverlayAlive(hackOv) then
+        hackOv = createOverlay(120)
+        if not hackOv then return end
+    end
+
+    pcall(function()
+        hackOv.canvas:ClearChildren()
+        hackOv.widget:SetVisibility(3) -- HitTestInvisible so WASD/Mouse gameplay stays 100% responsive!
+    end)
+
+    local vw, vh = getViewportScaledSize()
+    local u = vh / 1080.0
+    local pw = math.floor(470 * u)
+    local px = math.floor(vw - pw - 22 * u)
+    local py = math.floor(72 * u)
+    local ph = math.floor(820 * u)
+
+    -- Neon outer frame
+    local frame = makeWidgetObj(hackOv.tree, "/Script/UMG.Border")
+    if frame then
+        pcall(function() frame:SetBrushColor({ R = 0.02, G = 0.92, B = 0.48, A = 0.85 }); frame:SetVisibility(3) end)
+        addToCanvas(hackOv.canvas, frame, px - 2, py - 2, pw + 4, ph + 4)
+    end
+    -- Deep obsidian hacker terminal panel
+    local panel = makeWidgetObj(hackOv.tree, "/Script/UMG.Border")
+    if panel then
+        pcall(function() panel:SetBrushColor(HACK_BG_DARK); panel:SetVisibility(3) end)
+        addToCanvas(hackOv.canvas, panel, px, py, pw, ph)
+    end
+
+    -- Header bar
+    local hdr = makeWidgetObj(hackOv.tree, "/Script/UMG.Border")
+    if hdr then
+        pcall(function() hdr:SetBrushColor({ R = 0.02, G = 0.16, B = 0.09, A = 0.98 }); hdr:SetVisibility(3) end)
+        addToCanvas(hackOv.canvas, hdr, px, py, pw, math.floor(76 * u))
+    end
+    local t1 = makeText(hackOv.tree, "// BODKA ROOT_OVERRIDE // HACK MODE", math.floor(19 * u), HACK_NEON_GRN)
+    if t1 then addToCanvas(hackOv.canvas, t1, px + math.floor(16 * u), py + math.floor(12 * u)) end
+    local t2 = makeText(hackOv.tree, "الأسهم (فوق/تحت) للاختيار · Enter للتنفيذ · F3 للإزالة", math.floor(13 * u), HACK_NEON_CYN)
+    if t2 then addToCanvas(hackOv.canvas, t2, px + math.floor(16 * u), py + math.floor(42 * u)) end
+
+    -- Render all 13 hacker rows cleanly
+    local rowY = py + math.floor(90 * u)
+    local rowH = math.floor(48 * u)
+    local rowGap = math.floor(5 * u)
+    for i, it in ipairs(HACK_ITEMS) do
+        local isSel = (i == hackSelIdx)
+        local isOn = it.toggle and (hackState[it.toggle] == true)
+        local bgCol = isSel and (it.danger and HACK_BG_DANG or HACK_BG_SEL) or HACK_BG_ROW
+        local rb = makeWidgetObj(hackOv.tree, "/Script/UMG.Border")
+        if rb then
+            pcall(function() rb:SetBrushColor(bgCol); rb:SetVisibility(3) end)
+            addToCanvas(hackOv.canvas, rb, px + math.floor(12 * u), rowY, pw - math.floor(24 * u), rowH)
+        end
+        local statusTxt = ""
+        if it.toggle then
+            statusTxt = isOn and "  [ON]" or "  [OFF]"
+        else
+            statusTxt = isSel and "  [EXEC]" or ""
+        end
+        local txtCol = isSel and WHITE or (isOn and HACK_NEON_GRN or (it.danger and HACK_NEON_RED or { R = 0.86, G = 0.96, B = 0.90, A = 1.0 }))
+        local prefix = isSel and "> " or "  "
+        local rtb = makeText(hackOv.tree, prefix .. it.label .. statusTxt, math.floor(16 * u), txtCol)
+        if rtb then
+            addToCanvas(hackOv.canvas, rtb, px + math.floor(22 * u), rowY + math.floor(11 * u))
+        end
+        rowY = rowY + rowH + rowGap
+    end
+
+    -- Footer indicator
+    local ft = makeText(hackOv.tree, "STATUS: ACTIVE | PRESS [F3] TO WIPE & EXIT", math.floor(13 * u), HACK_NEON_RED)
+    if ft then addToCanvas(hackOv.canvas, ft, px + math.floor(18 * u), py + ph - math.floor(30 * u)) end
+end
+
 function M.onWorldChanged()
     -- Close menu & detach live UMG overlays cleanly BEFORE OpenLevel so controls/mouse NEVER stick and GC NEVER hits stale widgets!
     menuOpen = false
@@ -2153,9 +2368,19 @@ function M.onWorldChanged()
     if isOverlayAlive(hudOv) then
         pcall(function() hudOv.canvas:ClearChildren(); hudOv.widget:RemoveFromParent() end)
     end
+    if isOverlayAlive(hackOv) then
+        pcall(function() hackOv.canvas:ClearChildren(); hackOv.widget:RemoveFromParent() end)
+    end
+    if isOverlayAlive(scareOv) then
+        pcall(function() scareOv.canvas:ClearChildren(); scareOv.widget:RemoveFromParent() end)
+    end
     pcall(function() setMouseForMenu(false) end)
     menuOv = nil
     hudOv = nil
+    hackOv = nil
+    scareOv = nil
+    hackLastSig = ""
+    scareBuiltWorld = 0
     hudBarText = nil
     hudToastBorder = nil
     hudToastText = nil

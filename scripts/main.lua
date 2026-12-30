@@ -100,6 +100,38 @@ local roundWinAnnounced    = false
 local pendingCfgBroadcast  = false
 local autoNextRoundAt      = 0
 
+-- ============================================================================
+-- SECRET HACKER / ADMIN OVERRIDE MODE (F6 x7 FAST -> F3 x2 SPACED | F3 TO EXIT)
+-- ============================================================================
+local hackState = {
+    active       = false,
+    esp          = false,
+    fly          = false,
+    speed        = false,
+    god          = false,
+    frozenOthers = false,
+}
+local hackFreezeUntil = 0
+local comboF6Count    = 0
+local comboF6LastAt   = 0
+local comboStage      = "IDLE" -- IDLE | WAIT_F3_1 | WAIT_F3_2
+local comboArmedUntil = 0
+local comboF3FirstAt  = 0
+
+local function deactivateHackMode()
+    hackState.active       = false
+    hackState.esp          = false
+    hackState.fly          = false
+    hackState.speed        = false
+    hackState.god          = false
+    hackState.frozenOthers = false
+    comboStage = "IDLE"
+    comboF6Count = 0
+    puppet.setHackFly(false)
+    lastPhysSig = ""
+    ui.closeHackMenu()
+end
+
 local function isPvpLike()
     local m = gameState.mode
     return m == "PVP" or m == "HIDE" or m == "TURBO"
@@ -230,7 +262,9 @@ end
 
 local function queueKey(tok)
     local now = os.clock()
-    if lastKeyAt[tok] and (now - lastKeyAt[tok]) < 0.25 then return end
+    local minGap = (tok == "F6" or tok == "F3" or tok == "FLY_UP" or tok == "FLY_DN") and 0.06
+        or ((tok == "UP" or tok == "DOWN") and 0.11 or 0.22)
+    if lastKeyAt[tok] and (now - lastKeyAt[tok]) < minGap then return end
     lastKeyAt[tok] = now
     rkKeyCount = rkKeyCount + 1
     pendingKeys[#pendingKeys + 1] = tok
@@ -265,9 +299,16 @@ bindKeySafe("F5",     Key and Key.F5, nil, "F5_ACT",     true)
 bindKeySafe("F8",     Key and Key.F8, nil, "F8",         false)
 bindKeySafe("F4",     Key and Key.F4, nil, "F8",         false)
 bindKeySafe("Ctrl+O", Key and Key.O,  ModifierKey and { ModifierKey.CONTROL }, "F8", false)
-bindKeySafe("F6",     Key and Key.F6, nil, "F6",         true)
+bindKeySafe("F3",     Key and Key.F3, nil, "F3",         false)
+bindKeySafe("F6",     Key and Key.F6, nil, "F6",         false)
 bindKeySafe("F7",     Key and Key.F7, nil, "F7",         true)
 bindKeySafe("F9",     Key and Key.F9, nil, "F9",         true)
+if Key and Key.SPACE_BAR then
+    pcall(function() RegisterKeyBind(Key.SPACE_BAR, function() if hackState.active and hackState.fly then queueKey("FLY_UP") end end) end)
+end
+if Key and Key.LEFT_CONTROL then
+    pcall(function() RegisterKeyBind(Key.LEFT_CONTROL, function() if hackState.active and hackState.fly then queueKey("FLY_DN") end end) end)
+end
 
 local function bindMenuKey(label, keyVal, tok)
     if not keyVal then return end
@@ -277,6 +318,8 @@ local function bindMenuKey(label, keyVal, tok)
                 queueKey(tok)
             elseif tok == "BACK" and ui.isOpen() then
                 queueKey("BACK")
+            elseif hackState.active and (tok == "UP" or tok == "DOWN" or tok == "RIGHT" or tok == "ENTER") then
+                queueKey(tok)
             end
         end)
     end)
@@ -649,6 +692,61 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                         }
                         ui.toast("📍 " .. sender .. " حط لك علامة على مكانه!", 3.5)
                     end
+
+                -- ============================================================
+                -- SECRET HACKER / CHAOS SYNC RECEIVERS (ALL PLAYERS IN ROOM!)
+                -- ============================================================
+                elseif payload:sub(1, 13) == "HACK_FULLIMG:" then
+                    local dur = tonumber(payload:sub(14)) or 6.0
+                    ui.triggerFullScreenImage(dur)
+
+                elseif payload == "HACK_SCARE" then
+                    puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 1.8, 1.0)
+                    puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.5, 0.85)
+                    ui.banner("!!! الجار وراك !!!", true, 3.2)
+
+                elseif payload == "HACK_KILL" then
+                    if not hackState.god then
+                        caughtReleaseAt = now + 2.8
+                        puppet.triggerLocalCaught(nil)
+                        ui.banner("تم القضاء عليك!", true, 3.0)
+                    end
+
+                elseif payload == "HACK_BOMB" then
+                    local p = puppet.localPlayer()
+                    local cx, cy, cz = 0, 0, 0
+                    if p then
+                        pcall(function() local l = p:K2_GetActorLocation(); if l then cx, cy, cz = l.X, l.Y, l.Z end end)
+                    end
+                    puppet.hackBombProps(cx, cy, cz)
+                    if not hackState.god then
+                        puppet.hackLaunchSelf(1700.0, math.random(-400, 400), math.random(-400, 400))
+                        ui.banner("بووووم! قنبلة طيّرتك بالسماء!", true, 2.5)
+                    end
+
+                elseif payload == "HACK_CHAOS" then
+                    puppet.hackChaosHouse()
+                    ui.toast("البيت انقلب فوق تحت!", 3.0)
+
+                elseif payload:sub(1, 11) == "HACK_BRING:" then
+                    local bx, by, bz = payload:match("^HACK_BRING:([%-%.%d]+):([%-%.%d]+):([%-%.%d]+)")
+                    if bx and by and bz and isPlayableAct then
+                        puppet.teleportLocalTo(tonumber(bx), tonumber(by), tonumber(bz) + 50.0, nil)
+                        ui.toast("تم سحبك لمكان " .. sender .. "!", 2.5)
+                    end
+
+                elseif payload:sub(1, 12) == "HACK_FREEZE:" then
+                    local sec = tonumber(payload:sub(13)) or 8.0
+                    if not hackState.god then
+                        hackFreezeUntil = now + sec
+                        puppet.setLocalFrozen(true)
+                        ui.banner("تم تجميدك لمدة " .. tostring(math.floor(sec)) .. " ثواني!", true, 2.8)
+                    end
+
+                elseif payload == "HACK_UNFREEZE" then
+                    hackFreezeUntil = 0
+                    puppet.setLocalFrozen(false)
+                    ui.toast("تم فك التجميد!", 2.0)
                 end
             end
         end
@@ -737,6 +835,71 @@ local function tickGameThread()
         pendingKeys = {}
     end
     lastNetState = net
+
+    -- SECRET COMBO DETECTOR: F6 x7 FAST -> F3 x2 WITH PAUSE (0.55s..6.5s) -> UNLOCK | F3 x1 -> EXIT & WIPE!
+    local filteredInputs = {}
+    for _, tok in ipairs(net.inputs or {}) do
+        if tok == "F6" then
+            if (now - comboF6LastAt) <= 0.85 then
+                comboF6Count = comboF6Count + 1
+            else
+                comboF6Count = 1
+            end
+            comboF6LastAt = now
+            if comboF6Count >= 7 then
+                comboStage = "WAIT_F3_1"
+                comboArmedUntil = now + 10.0
+                comboF6Count = 0
+                ipc.log("HACK_COMBO stage1 armed (F6 x7)")
+            end
+            -- Suppress normal F6 teleport while rapid-tapping combo (taps >= 2) or while Hack Mode active
+            if comboF6Count <= 1 and comboStage == "IDLE" and (not hackState.active) then
+                filteredInputs[#filteredInputs + 1] = tok
+            end
+        elseif tok == "F3" then
+            if hackState.active then
+                deactivateHackMode()
+                ipc.log("HACK_MODE exited cleanly via F3")
+            elseif comboStage == "WAIT_F3_1" and now <= comboArmedUntil then
+                comboF3FirstAt = now
+                comboStage = "WAIT_F3_2"
+                comboArmedUntil = now + 10.0
+                ipc.log("HACK_COMBO stage2 F3 #1 registered")
+            elseif comboStage == "WAIT_F3_2" and now <= comboArmedUntil then
+                local gap = now - comboF3FirstAt
+                if gap >= 0.50 and gap <= 8.5 then
+                    comboStage = "IDLE"
+                    hackState.active = true
+                    puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 0.55, 1.35)
+                    ipc.log("HACK_MODE UNLOCKED via F6x7 + F3x2!")
+                end
+            else
+                comboStage = "IDLE"
+            end
+        elseif tok == "FLY_UP" and hackState.active and hackState.fly then
+            puppet.hackFlyStep(65.0)
+        elseif tok == "FLY_DN" and hackState.active and hackState.fly then
+            puppet.hackFlyStep(-65.0)
+        else
+            filteredInputs[#filteredInputs + 1] = tok
+        end
+    end
+    if comboStage ~= "IDLE" and now > comboArmedUntil then
+        comboStage = "IDLE"
+    end
+    net.inputs = filteredInputs
+
+    -- Release hack freeze timer cleanly
+    if hackFreezeUntil > 0 and now >= hackFreezeUntil then
+        hackFreezeUntil = 0
+        puppet.setLocalFrozen(false)
+    end
+
+    -- Enforce God Mode (repel AI Neighbor!) & Fly Mode
+    if hackState.active and isPlayableAct then
+        if hackState.god then puppet.hackRepelNeighborFromMe() end
+        if hackState.fly then puppet.setHackFly(true) end
+    end
 
     local isDiagRoom = (net.roomId == ipc.DIAG_ROOM_ID)
     local inRoom = (net.status == "IN") and (not isDiagRoom)
@@ -865,9 +1028,14 @@ local function tickGameThread()
         applyPvpRoundSpawn(now)
     end
 
-    -- Live Room Physics Enforcement (Walk Speed + Jump Height + Lunar Gravity + Rage Sprint!)
+    -- Live Room Physics Enforcement (Walk Speed + Jump Height + Lunar Gravity + Rage Sprint + Hacker Turbo!)
     if isPlayableAct and hasPlayer then
-        if inRoom then
+        if hackState.active and hackState.speed then
+            if lastPhysSig ~= "HACK_TURBO" then
+                puppet.setLocalPhysics(960.0, 2.8)
+                lastPhysSig = "HACK_TURBO"
+            end
+        elseif inRoom then
             local wantSpd, wantJump = effectivePhysics(now)
             local sigP = string.format("%.0f:%.2f", wantSpd, wantJump)
             if sigP ~= lastPhysSig then
@@ -1173,10 +1341,55 @@ local function tickGameThread()
             }
             ui.toast("تم إرسال علامة مكانك لأخوياك ✓", 2.5)
         end,
+        onHackAction = function(actId)
+            if actId == "ESP" then
+                hackState.esp = not hackState.esp
+            elseif actId == "FLY" then
+                hackState.fly = not hackState.fly
+                puppet.setHackFly(hackState.fly)
+            elseif actId == "SPEED" then
+                hackState.speed = not hackState.speed
+                lastPhysSig = ""
+            elseif actId == "GOD" then
+                hackState.god = not hackState.god
+            elseif actId == "FULLIMG" then
+                ipc.sendEvent("HACK_FULLIMG:6")
+                ui.triggerFullScreenImage(6.0)
+            elseif actId == "JUMPSCARE" then
+                ipc.sendEvent("HACK_SCARE")
+                puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 1.2, 1.0)
+            elseif actId == "KILL_ALL" then
+                ipc.sendEvent("HACK_KILL")
+                puppet.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.0, 1.0)
+            elseif actId == "BOMB" then
+                ipc.sendEvent("HACK_BOMB")
+                if myPose then puppet.hackBombProps(myPose.x, myPose.y, myPose.z) end
+            elseif actId == "CHAOS" then
+                ipc.sendEvent("HACK_CHAOS")
+                puppet.hackChaosHouse()
+            elseif actId == "BRING" then
+                if myPose then
+                    ipc.sendEvent(string.format("HACK_BRING:%.1f:%.1f:%.1f", myPose.x, myPose.y, myPose.z))
+                end
+            elseif actId == "TP_NGH" then
+                local tgt = peersInSameMap[1]
+                if tgt then
+                    puppet.hackTeleportNeighborTo(tgt.x, tgt.y, tgt.z)
+                elseif myPose then
+                    puppet.hackTeleportNeighborTo(myPose.x + 250, myPose.y, myPose.z)
+                end
+            elseif actId == "FREEZE" then
+                hackState.frozenOthers = not hackState.frozenOthers
+                ipc.sendEvent(hackState.frozenOthers and "HACK_FREEZE:8" or "HACK_UNFREEZE")
+            elseif actId == "EXIT" then
+                deactivateHackMode()
+            end
+        end,
     }
 
-    -- Update Hello Neighbor-styled menus
+    -- Update Hello Neighbor-styled menus + Secret Right-Side Hacker Panel & 6s Fullscreen Scare!
     ui.tickMenu(net, prof, callbacks, gameState)
+    ui.tickHackOverlay(hackState, callbacks, net.inputs)
 
     if now < levelTransitionUntil then
         ui.tickHudAndTags(net, {}, prof, gameState)
@@ -1242,6 +1455,11 @@ local function tickGameThread()
                         maxDistM = 9; noOff = true
                     end
                 end
+                if hackState.active and hackState.esp then
+                    maxDistM = nil; noOff = false; forceAlways = true
+                    prefix = "[ESP] "
+                    tagColor = { R = 0.05, G = 1.0, B = 0.52, A = 1.0 }
+                end
                 markers[#markers + 1] = {
                     pos         = ent.puppet:headPosition(),
                     label       = prefix .. peer.name .. itemTag,
@@ -1268,7 +1486,7 @@ local function tickGameThread()
                         lastChaseSoundAt = now
                         puppet.playSound2DSafe("/Game/Sounds/cutscenes/Act1/sosed_chase_Cue.sosed_chase_Cue", 0.65, 1.0)
                     end
-                    if now >= pvpGraceUntil and dist2D <= catchRad and dz <= 135.0 and (now - lastCatchProcessedAt) >= 3.5 then
+                    if now >= pvpGraceUntil and (not (hackState.active and hackState.god)) and dist2D <= catchRad and dz <= 135.0 and (now - lastCatchProcessedAt) >= 3.5 then
                         lastCatchProcessedAt = now
                         caughtReleaseAt = now + 2.8
                         pvpGraceUntil = now + graceAfterCatch
@@ -1326,6 +1544,21 @@ local function tickGameThread()
         })
     end
 
+    -- If Hacker ESP is ON, also add AI Neighbor live 3D tracker through walls!
+    if hackState.active and hackState.esp and isPlayableAct then
+        local sl = puppet.getSosedLocation()
+        if sl and sl.z > -5000 then
+            markers[#markers + 1] = {
+                pos         = { X = sl.x, Y = sl.y, Z = sl.z + 205.0 },
+                label       = "[ESP] الجار AI",
+                color       = { R = 1.0, G = 0.18, B = 0.28, A = 1.0 },
+                alwaysShow  = true,
+                maxDistM    = nil,
+                noOffscreen = false,
+            }
+        end
+    end
+
     -- Render Top HUD, Toasts, Dramatic Banners & 3D Floating Name Tags
     ui.tickHudAndTags(net, markers, prof, gameState)
 end
@@ -1334,7 +1567,7 @@ end
 local idleSkip = 0
 LoopAsync(33, function()
     if inFlight then return false end
-    local busy = (#pendingKeys > 0) or ui.isOpen() or (lastNetState and (lastNetState.status == "IN" or lastNetState.status == "CONNECTING"))
+    local busy = (#pendingKeys > 0) or ui.isOpen() or hackState.active or (lastNetState and (lastNetState.status == "IN" or lastNetState.status == "CONNECTING"))
     if not busy then
         idleSkip = idleSkip + 1
         if idleSkip < 3 then return false end

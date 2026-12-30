@@ -170,15 +170,12 @@ local function isStrictValid(o)
     return okV and v == true
 end
 
--- Chunk-1 safe UObject liveness check (for newly created widgets, actors & components past 65,536 objects inside Act1/2/3!)
+-- Chunk-1 safe UObject check — NEVER calls GetFullName() (which crashes at +0x6b409a if an object was GC'd!).
+-- Always pair with worldAddr validation and fresh World/PC strict checks!
 local function isValidObj(o)
     if not o then return false end
     local okA, addr = pcall(function() return o:GetAddress() end)
-    if (not okA) or (not addr) or addr == 0 then return false end
-    local okV, v = pcall(function() return o:IsValid() end)
-    if okV and v == true then return true end
-    local okF, fn = pcall(function() return o:GetFullName() end)
-    return (okF and type(fn) == "string" and #fn > 0 and fn ~= "None")
+    return (okA == true) and (addr ~= nil) and (addr ~= 0)
 end
 
 M.isObj = isValidObj
@@ -304,13 +301,11 @@ function M.getWorldName()
 end
 
 function M.localPlayer()
-    local w = M.getWorld()
-    if not w then cachedPawn = nil; return nil end
-    if isValidObj(cachedPawn) then return cachedPawn end
     local pc = M.getPlayerController()
-    if not pc then return nil end
+    if not pc then cachedPawn = nil; return nil end
     local ok, pawn = pcall(function() return pc.Pawn end)
-    if not ok or not isValidObj(pawn) then return nil end
+    if not ok or not isValidObj(pawn) then cachedPawn = nil; return nil end
+    if objAddr(pawn) == objAddr(cachedPawn) then return pawn end
     local ok2, nm = pcall(function() return pawn:GetFullName() end)
     if ok2 and nm and (nm:find("Human") or nm:find("Player")) then
         cachedPawn = pawn
@@ -320,21 +315,16 @@ function M.localPlayer()
 end
 
 function M.camera()
-    local w = M.getWorld()
-    if not w then cachedCamMgr = nil; return nil end
-    if not isValidObj(cachedCamMgr) then
-        local pc = M.getPlayerController()
-        if not pc then return nil end
-        local ok, cm = pcall(function() return pc.PlayerCameraManager end)
-        if not ok or not isValidObj(cm) then return nil end
-        cachedCamMgr = cm
-    end
-    local okL, loc = pcall(function() return cachedCamMgr:GetCameraLocation() end)
-    local okR, rot = pcall(function() return cachedCamMgr:GetCameraRotation() end)
+    local pc = M.getPlayerController()
+    if not pc then cachedCamMgr = nil; return nil end
+    local ok, cm = pcall(function() return pc.PlayerCameraManager end)
+    if not ok or not isValidObj(cm) then cachedCamMgr = nil; return nil end
+    cachedCamMgr = cm
+    local okL, loc = pcall(function() return cm:GetCameraLocation() end)
+    local okR, rot = pcall(function() return cm:GetCameraRotation() end)
     if okL and okR and loc and rot then
         return loc, rot
     end
-    cachedCamMgr = nil
     return nil
 end
 
@@ -397,9 +387,9 @@ function M.localPose(charId, isHost, myOid, isPvpNeighbor)
     if isHost then fl = fl + 8 end
     if isPvpNeighbor then fl = fl + 16 end
 
-    local wname = M.getWorldName():gsub("[^A-Za-z0-9_]", "")
-    if #wname > 18 then wname = wname:sub(1, 18) end
-    local oidClean = tostring(myOid or ""):gsub("[^A-Za-z0-9_]", ""):sub(1, 20)
+    -- Compact <=25-char vtag so Cloudflare 32-char vehicle field NEVER truncates OID!
+    local mcode = ipc.encodeMapCode(M.getWorldName())
+    local oidShort = ipc.shortOid(myOid)
 
     return {
         x    = loc.X or 0,
@@ -412,7 +402,7 @@ function M.localPose(charId, isHost, myOid, isPvpNeighbor)
         crouch = crouch,
         jump   = jump,
         fl   = fl,
-        vtag = string.format("hn:c%d:m%s:o%s:r%d", effChar, wname, oidClean, isPvpNeighbor and 1 or 0),
+        vtag = string.format("hn:c%d:m%s:o%s:r%d", effChar, mcode, oidShort, isPvpNeighbor and 1 or 0),
     }
 end
 
@@ -553,6 +543,13 @@ function M.releaseLocalCaught(respawnToStart)
     if respawnToStart then
         local st = M.getPlayerStartLocation()
         M.teleportLocalTo(st.x, st.y, st.z, st.yaw)
+    end
+end
+
+function M.setLocalFrozen(freeze)
+    local pc = M.getPlayerController()
+    if pc then
+        pcall(function() pc:SetIgnoreMoveInput(freeze == true) end)
     end
 end
 
@@ -927,11 +924,9 @@ local lastHeldPoll    = 0
 local lastHeldKey     = "" -- "meshPath|actorName"
 local lastHeldActor   = nil
 local lastHeldName    = ""
-local trackedThrown   = {} -- { actor, name, untilT, lastSent }
-local customArtTex    = nil
+local trackedThrown   = {} -- { name, untilT, lastSent }
 local customArtWorld  = 0
 local artPatchedSmcs  = {}
-local artMatCache     = {}
 
 function M.resetWorldSync()
     worldIndexed   = false
@@ -953,34 +948,29 @@ function M.resetWorldSync()
     lastHeldActor  = nil
     lastHeldName   = ""
     trackedThrown  = {}
-    customArtTex   = nil
     customArtWorld = 0
     artPatchedSmcs = {}
-    artMatCache    = {}
     M.invalidateCache()
 end
 
 -- Silently replace all wall paintings, posters & street signs with our custom embedded photo!
+-- 100% GC-safe: drops transient Lua refs immediately after smc:SetMaterial roots MID+Texture in UE4!
 function M.applyCustomWallArt()
     local w = M.getWorld()
     if not isStrictValid(w) then return 0 end
     local wAddr = objAddr(w)
     if customArtWorld ~= wAddr then
         customArtWorld = wAddr
-        customArtTex = nil
         artPatchedSmcs = {}
-        artMatCache = {}
     end
 
-    if not isValidObj(customArtTex) then
-        local imgPath = ipc.ensureCustomArtFile()
-        local krl = M.loadAsset("/Script/Engine.Default__KismetRenderingLibrary")
-        if not imgPath or not isValidObj(krl) then return 0 end
-        local okT, tex = pcall(function() return krl:ImportFileAsTexture2D(w, imgPath) end)
-        if not okT or not isValidObj(tex) then return 0 end
-        customArtTex = tex
-    end
+    local imgPath = ipc.ensureCustomArtFile()
+    local krl = M.loadAsset("/Script/Engine.Default__KismetRenderingLibrary")
+    if not imgPath or not isValidObj(krl) then return 0 end
+    local okT, localTex = pcall(function() return krl:ImportFileAsTexture2D(w, imgPath) end)
+    if not okT or not isValidObj(localTex) then return 0 end
 
+    local localMatCache = {}
     local swapped = 0
     pcall(function()
         local smcs = FindAllOf("StaticMeshComponent") or {}
@@ -1005,12 +995,12 @@ function M.applyCustomWallArt()
                                     end
                                     if paramName then
                                         local matKey = tostring(objAddr(mat)) .. ":" .. paramName
-                                        local mid = artMatCache[matKey]
+                                        local mid = localMatCache[matKey]
                                         if not isValidObj(mid) then
                                             local okD, dmi = pcall(function() return smc:CreateAndSetMaterialInstanceDynamicFromMaterial(mi, mat) end)
                                             if okD and isValidObj(dmi) then
-                                                pcall(function() dmi:SetTextureParameterValue(FName(paramName), customArtTex) end)
-                                                artMatCache[matKey] = dmi
+                                                pcall(function() dmi:SetTextureParameterValue(FName(paramName), localTex) end)
+                                                localMatCache[matKey] = dmi
                                                 mid = dmi
                                             end
                                         end
@@ -1079,7 +1069,8 @@ local function stopLocalSosedAI(s)
     sosedAiStopped = true
 end
 
--- In PvP Mode (Player vs Neighbor): completely freeze & hide AI Neighbor so REAL Player replaces him!
+-- In PvP / Hide & Seek Mode: freeze & park AI Neighbor SAFELY ABOVE KillZ (Z=+500, MOVE_None)
+-- so UE4 KillZ NEVER destroys BP_Sosed_C (fixes 0x6b409a crash 100% forever!)
 function M.enforcePvpAiNeighborHidden(isPvpMode)
     local s = getCachedSosed()
     if not isValidObj(s) then return end
@@ -1090,24 +1081,91 @@ function M.enforcePvpAiNeighborHidden(isPvpMode)
             pcall(function() s:SetActorHiddenInGame(true) end)
             pcall(function() s:SetActorEnableCollision(false) end)
             pcall(function()
+                if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(0) end -- MOVE_None (zero gravity!)
+            end)
+            pcall(function()
                 local hit = {}
-                s:K2_SetActorLocation({ X = 0.0, Y = 0.0, Z = -45000.0 }, false, hit, true)
+                s:K2_SetActorLocation({ X = -16500.0, Y = -16500.0, Z = 550.0 }, false, hit, true)
             end)
             sosedPvpHidden = true
-            ipc.log("PvP Mode: AI Neighbor frozen & hidden — Real Player is now THE NEIGHBOR!")
+            ipc.log("PvP Mode: AI Neighbor safely parked above KillZ — Real Player is now THE NEIGHBOR!")
         else
-            -- Keep parked safely underground
             pcall(function()
                 local loc = s:K2_GetActorLocation()
-                if loc and loc.Z > -10000.0 then
+                if loc and loc.X > -12000.0 then
                     stopLocalSosedAI(s)
                     s:SetFreeze(true)
                     s:SetActorHiddenInGame(true)
                     s:SetActorEnableCollision(false)
+                    if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(0) end
                     local hit = {}
-                    s:K2_SetActorLocation({ X = 0.0, Y = 0.0, Z = -45000.0 }, false, hit, true)
+                    s:K2_SetActorLocation({ X = -16500.0, Y = -16500.0, Z = 550.0 }, false, hit, true)
                 end
             end)
+        end
+    elseif sosedPvpHidden then
+        -- Restore AI Neighbor cleanly when switching back to Co-op!
+        sosedPvpHidden = false
+        local nh = M.getNeighborHouseLocation()
+        pcall(function()
+            s:SetActorHiddenInGame(false)
+            s:SetActorEnableCollision(true)
+            if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(1) end -- MOVE_Walking
+            local hit = {}
+            s:K2_SetActorLocation({ X = nh.x, Y = nh.y, Z = nh.z }, false, hit, true)
+            s:SetFreeze(false)
+        end)
+        ipc.log("Co-op Mode: AI Neighbor restored inside Neighbor House!")
+    end
+end
+
+-- Co-op Smart AI Distraction: lure AI Neighbor to investigate a friend's whistle, broken window, or thrown object!
+function M.distractAiNeighborTo(x, y, z)
+    local s = getCachedSosed()
+    if not isValidObj(s) or sosedPvpHidden then return end
+    pcall(function()
+        local sloc = s:K2_GetActorLocation()
+        if not sloc then return end
+        local d = math.sqrt((x - sloc.X)^2 + (y - sloc.Y)^2)
+        if d < 2800.0 then
+            local ctrl = s:GetController()
+            if isValidObj(ctrl) then
+                local pt = { X = x, Y = y, Z = z + 80.0 }
+                pcall(function() ctrl:K2_SetFocalPoint(pt) end)
+                pcall(function() ctrl:MoveToLocation(pt, 55.0, true, true, false, true, nil, true) end)
+                pcall(function()
+                    if isValidObj(s.CharacterMovement) then s.CharacterMovement.MaxWalkSpeed = 430.0 end
+                end)
+            end
+        end
+    end)
+end
+
+-- Late-Join World Snapshot: Authority sends all changed doors, broken windows, flipped switches & opened locks!
+function M.broadcastWorldSnapshot()
+    indexWorldObjectsOnce()
+    local sent = 0
+    for k, ent in pairs(doorCache) do
+        if sent < 24 and (ent.state ~= 2 or ent.blk == 1) then
+            ipc.sendEvent(string.format("DR:%s:%d:%d", k, ent.state, ent.blk))
+            sent = sent + 1
+        end
+    end
+    for k, ent in pairs(windowCache) do
+        if sent < 42 and ent.crashed == 1 then
+            ipc.sendEvent(string.format("WN:%s:%d:%d", k, ent.crashed, ent.boarded))
+            sent = sent + 1
+        end
+    end
+    for k, ent in pairs(tumblerCache) do
+        if sent < 54 and ent.state ~= 0 then
+            ipc.sendEvent(string.format("TM:%s:%d", k, ent.state))
+            sent = sent + 1
+        end
+    end
+    for k, ent in pairs(lockCache) do
+        if ent.opened == 1 then
+            ipc.sendEvent(string.format("LK:%s:1", k))
         end
     end
 end
@@ -1399,8 +1457,8 @@ function M.giveHeldItemToFriend(targetOid, targetName, myOid)
     lastHeldKey = ""
     lastHeldActor = nil
     lastHeldName = ""
-    ipc.sendEvent("GIVE:" .. cleanKey(targetOid) .. "^" .. itemFn .. "^" .. mp .. "^" .. lbl)
-    ipc.sendEvent("HLD:" .. cleanKey(myOid or "") .. "^NONE^")
+    ipc.sendEvent("GIVE:" .. ipc.shortOid(targetOid) .. "^" .. itemFn .. "^" .. mp .. "^" .. lbl)
+    ipc.sendEvent("HLD:" .. ipc.shortOid(myOid or "") .. "^NONE^")
     M.playSound2DSafe("/Game/Sounds/cutscenes/key_open_door_lock_Cue.key_open_door_lock_Cue", 0.65, 1.3)
     return true, lbl ~= "" and lbl or itemFn
 end
@@ -1468,10 +1526,11 @@ end
 
 function M.forceResendHeld(myOid)
     local mp, lbl = M.getLocalHeldInfo()
+    local so = ipc.shortOid(myOid)
     if mp ~= "" then
-        ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^" .. mp .. "^" .. lbl)
+        ipc.sendEvent("HLD:" .. so .. "^" .. mp .. "^" .. lbl)
     else
-        ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^NONE^")
+        ipc.sendEvent("HLD:" .. so .. "^NONE^")
     end
 end
 
@@ -1484,10 +1543,11 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
     local now = os.clock()
     indexWorldObjectsOnce()
 
-    -- 1. NEIGHBOR AI SYNC (Co-op 20Hz + Smart 2-Player AI!) OR AI HIDE (PvP!)
+    -- 1. NEIGHBOR AI SYNC (Co-op 20Hz + Smart 2-Player AI!) OR AI HIDE (PvP / Hide&Seek!)
     if isPvpMode then
         M.enforcePvpAiNeighborHidden(true)
     else
+        M.enforcePvpAiNeighborHidden(false)
         local s = getCachedSosed()
         if isValidObj(s) then
             if isWorldAuthority then
@@ -1611,15 +1671,16 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
             lastHeldKey = curKey
             lastHeldActor = itemObj
             lastHeldName = itemFn
+            local so = ipc.shortOid(myOid)
             if mp ~= "" then
-                ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^" .. mp .. "^" .. lbl)
+                ipc.sendEvent("HLD:" .. so .. "^" .. mp .. "^" .. lbl)
                 if itemFn ~= "" then ipc.sendEvent("PICK:" .. itemFn .. ":1") end
             else
-                ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^NONE^")
+                ipc.sendEvent("HLD:" .. so .. "^NONE^")
             end
         end
 
-        -- Sync recently thrown/dropped objects' world coordinates
+        -- Sync recently thrown/dropped objects' world coordinates safely (re-verify IsValid!)
         local kept = {}
         for _, tr in ipairs(trackedThrown) do
             if now < tr.untilT and isValidObj(tr.actor) then
@@ -1629,7 +1690,7 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
                     pcall(function()
                         local l = tr.actor:K2_GetActorLocation()
                         local r = tr.actor:K2_GetActorRotation()
-                        if l then
+                        if l and l.Z > -5000.0 then
                             ipc.sendEvent(string.format("OBJ:%s:%.1f:%.1f:%.1f:%.1f", tr.name, l.X, l.Y, l.Z, r and r.Yaw or 0))
                         end
                     end)

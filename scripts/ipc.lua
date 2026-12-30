@@ -124,7 +124,56 @@ function M.checkUpdate()
     return rawCmd("UPDATE")
 end
 
-M.MOD_VERSION = "2.0.2"
+-- Short map codes so vtag NEVER exceeds Cloudflare's 32-char vehicle field limit!
+local MAP_SHORT_TO_FULL = {
+    A1  = "Act1_Main",
+    A1B = "Act1_Basement_Main",
+    A2  = "Act2_Main",
+    A3  = "Act3_Main_Level_PlayerHouse",
+    FN  = "FinaleMain",
+    ST  = "Start",
+    MN  = "Menu",
+}
+local MAP_FULL_TO_SHORT = {
+    Act1_Main                   = "A1",
+    Act1_Basement_Main          = "A1B",
+    Act2_Main                   = "A2",
+    Act3_Main_Level_PlayerHouse = "A3",
+    FinaleMain                  = "FN",
+    Start                       = "ST",
+    Menu                        = "MN",
+}
+
+function M.encodeMapCode(worldName)
+    local w = tostring(worldName or "")
+    if MAP_FULL_TO_SHORT[w] then return MAP_FULL_TO_SHORT[w] end
+    local clean = w:gsub("[^A-Za-z0-9]", "")
+    return clean:sub(1, 4)
+end
+
+function M.decodeMapCode(code)
+    local c = tostring(code or "")
+    return MAP_SHORT_TO_FULL[c] or c
+end
+
+-- Compact 10-char stable OID key (fits cleanly inside 26-char vtag without EVER truncating!)
+function M.shortOid(oid)
+    local s = tostring(oid or ""):gsub("[^A-Za-z0-9_]", "")
+    if #s <= 10 then return s end
+    return s:sub(#s - 9)
+end
+
+function M.oidMatch(a, b)
+    local sa = tostring(a or ""):gsub("[^A-Za-z0-9_]", "")
+    local sb = tostring(b or ""):gsub("[^A-Za-z0-9_]", "")
+    if sa == "" or sb == "" then return false end
+    if sa == sb then return true end
+    if M.shortOid(sa) == M.shortOid(sb) then return true end
+    if (#sa >= 8 and #sb >= 8) and (sa:sub(1, 8) == sb:sub(1, 8)) then return true end
+    return false
+end
+
+M.MOD_VERSION = "3.0.0"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)
@@ -180,7 +229,8 @@ function M.tick(keyMode, pose)
             if #p >= 12 then
                 local vtag = p[12] or ""
                 local charId = tonumber(vtag:match("c(%d+)")) or 0
-                local mapName = vtag:match("m([^:]+)") or ""
+                local mapRaw = vtag:match("m([^:]+)") or ""
+                local mapName = M.decodeMapCode(mapRaw)
                 local peerOid = vtag:match("o([^:]+)") or p[1]
                 local roleNum = tonumber(vtag:match("r(%d+)")) or 0
                 local fl = tonumber(p[10]) or 1
@@ -242,8 +292,12 @@ function M.loadProfile()
     local prof = {
         name = "",
         charId = 0,
-        oid = "hn_" .. randomHex(8),
+        oid = "hn_" .. randomHex(7),
         showThroughWalls = true,
+        xp = 0,
+        catches = 0,
+        survived = 0,
+        gifts = 0,
     }
     local f = io.open(profilePath(), "r")
     if f then
@@ -254,6 +308,10 @@ function M.loadProfile()
             elseif k == "charId" then prof.charId = tonumber(v) or 0
             elseif k == "oid" and #v >= 6 then prof.oid = v
             elseif k == "showThroughWalls" then prof.showThroughWalls = (v ~= "0")
+            elseif k == "xp" then prof.xp = tonumber(v) or 0
+            elseif k == "catches" then prof.catches = tonumber(v) or 0
+            elseif k == "survived" then prof.survived = tonumber(v) or 0
+            elseif k == "gifts" then prof.gifts = tonumber(v) or 0
             end
         end
         f:close()
@@ -263,13 +321,36 @@ function M.loadProfile()
     return prof
 end
 
+function M.levelInfo(xp)
+    local lv = math.floor((tonumber(xp) or 0) / 150) + 1
+    local title = "متسلل مبتدئ"
+    if lv >= 20 then title = "أسطورة الحي 👑"
+    elseif lv >= 12 then title = "صياد محترف 🔥"
+    elseif lv >= 7  then title = "شبح الليل ⚡"
+    elseif lv >= 3  then title = "متسلل خبير"
+    end
+    return lv, title
+end
+
+function M.addXp(prof, delta, statKey)
+    prof.xp = (prof.xp or 0) + (delta or 0)
+    if statKey and prof[statKey] ~= nil then
+        prof[statKey] = (prof[statKey] or 0) + 1
+    end
+    M.saveProfile(prof)
+end
+
 function M.saveProfile(prof)
     local f = io.open(profilePath(), "w")
     if not f then return end
     f:write("name=" .. sanitizeArg(prof.name or "") .. "\n")
     f:write("charId=" .. tostring(prof.charId or 0) .. "\n")
-    f:write("oid=" .. sanitizeArg(prof.oid or ("hn_" .. randomHex(8))) .. "\n")
+    f:write("oid=" .. sanitizeArg(prof.oid or ("hn_" .. randomHex(7))) .. "\n")
     f:write("showThroughWalls=" .. (prof.showThroughWalls and "1" or "0") .. "\n")
+    f:write("xp=" .. tostring(prof.xp or 0) .. "\n")
+    f:write("catches=" .. tostring(prof.catches or 0) .. "\n")
+    f:write("survived=" .. tostring(prof.survived or 0) .. "\n")
+    f:write("gifts=" .. tostring(prof.gifts or 0) .. "\n")
     f:close()
 end
 

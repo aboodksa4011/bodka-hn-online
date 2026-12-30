@@ -851,8 +851,10 @@ local function rebuildScreen(netState, prof, gs)
     elseif screen == "HOME" then
         local fy = topY + math.floor(10 * u)
         local frameH = math.floor(118 * u) + 8 * rowGap + math.floor(40 * u)
+        local lv, rtitle = ipc.levelInfo(prof.xp or 0)
         drawFrame(fy, frameH, "BODKA ONLINE v" .. ipc.MOD_VERSION .. "  —  أونلاين")
-        local sub = makeText(tree, "سحابة BODKA Edge · تحديث تلقائي · زر القائمة: M أو F8", smallFont, GOLD)
+        local sub = makeText(tree, string.format("Lv.%d (%s) · صيدات: %d · نجاة: %d · هدايا: %d",
+            lv, rtitle, prof.catches or 0, prof.survived or 0, prof.gifts or 0), smallFont, GOLD)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
 
         local y0 = fy + math.floor(104 * u)
@@ -909,7 +911,8 @@ local function rebuildScreen(netState, prof, gs)
         local coloVal = (netState and netState.colo or "EDGE")
         local peers = (netState and netState.peers) or {}
         local stg = puppet.STAGES[selectedStageIdx] or puppet.STAGES[1]
-        local isPvp = (gs.mode == "PVP")
+        local isPvp = (gs.mode == "PVP" or gs.mode == "HIDE")
+        local isHide = (gs.mode == "HIDE")
         local nghName = (gs.neighborName and gs.neighborName ~= "") and gs.neighborName or (prof.name ~= "" and prof.name or "أنت")
         local inAct = (gs.inAct == true)
 
@@ -927,7 +930,10 @@ local function rebuildScreen(netState, prof, gs)
         local fy = math.floor(52 * u)
         local y0 = fy + math.floor(156 * u)
         local frameH = (y0 - fy) + totalRows * lobbyGap + math.floor(42 * u)
-        drawFrame(fy, frameH, isPvp and "لوبي لاعب ضد الجار  (PvP 🔥)" or (isHost and "لوبي المضيف  (HOST)" or "لوبي الأونلاين  (LOBBY)"))
+        local titleStr = isHide and "لوبي الغميضة المرعبة  (HIDE & SEEK 👻)"
+            or (isPvp and "لوبي لاعب ضد الجار  (PvP 🔥)"
+            or (isHost and "لوبي المضيف  (HOST)" or "لوبي الأونلاين  (LOBBY)"))
+        drawFrame(fy, frameH, titleStr)
 
         local codeLine = makeText(tree, "كود الغرفة:  " .. invCode, math.floor(26 * u), GOLD)
         if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(62 * u)) end
@@ -945,14 +951,21 @@ local function rebuildScreen(netState, prof, gs)
         local stT = makeText(tree, statusLine, math.floor(14 * u), statusColor)
         if stT then addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(110 * u)) end
 
+        local modeBtnLabel = isHide and "الطور: الغميضة المرعبة (25ث تخبي 👻) [تبديل]"
+            or (isPvp and "الطور: لاعب ضد الجار (PvP 🔥) [تبديل]"
+            or "الطور: تعاون القصة (CO-OP 🤝) [تبديل]")
+
         local rowI = 0
         if isPvp then
-            addLobbyRow(y0 + rowI * lobbyGap, inAct and "ابدأ جولة ضد الجار الآن! 🔥" or ("ابدأ PvP للجميع: " .. stg.nameEn), inAct and "START_PVP_ROUND" or "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addLobbyRow(y0 + rowI * lobbyGap, "الطور: لاعب ضد الجار (PvP 🔥)  [تبديل]", "TOGGLE_MODE", nil, true); rowI = rowI + 1
+            local startLbl = isHide
+                and (inAct and "ابدأ جولة الغميضة الآن! 👻" or ("ابدأ الغميضة للجميع: " .. stg.nameEn))
+                or  (inAct and "ابدأ جولة ضد الجار الآن! 🔥" or ("ابدأ PvP للجميع: " .. stg.nameEn))
+            addLobbyRow(y0 + rowI * lobbyGap, startLbl, inAct and "START_PVP_ROUND" or "START_ACT", nil, st == "IN"); rowI = rowI + 1
+            addLobbyRow(y0 + rowI * lobbyGap, modeBtnLabel, "TOGGLE_MODE", nil, true); rowI = rowI + 1
             addLobbyRow(y0 + rowI * lobbyGap, "من هو الجار؟: " .. nghName .. "  (تبديل)", "CYCLE_NEIGHBOR", nil, true); rowI = rowI + 1
         else
             addLobbyRow(y0 + rowI * lobbyGap, (isHost and "ابدأ الأكت للجميع: " or "دخول الأكت الآن: ") .. stg.nameEn, "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addLobbyRow(y0 + rowI * lobbyGap, "الطور: تعاون القصة (CO-OP)  [تبديل لـ PvP]", "TOGGLE_MODE", nil, true); rowI = rowI + 1
+            addLobbyRow(y0 + rowI * lobbyGap, modeBtnLabel, "TOGGLE_MODE", nil, true); rowI = rowI + 1
         end
         addLobbyRow(y0 + rowI * lobbyGap, "الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
         addLobbyRow(y0 + rowI * lobbyGap, "نسخ الكود: " .. invCode, "COPY_CODE", nil, invCode ~= "....."); rowI = rowI + 1
@@ -975,28 +988,29 @@ local function rebuildScreen(netState, prof, gs)
 
         -- Right-hand Hello Neighbor Back2 Roster Card (guaranteed zero collision with left panel!)
         local minRx = leftX + panelW + math.floor(40 * u)
-        local rw = math.min(math.floor(530 * u), math.max(math.floor(330 * u), vw - minRx - math.floor(42 * u)))
+        local rw = math.min(math.floor(540 * u), math.max(math.floor(330 * u), vw - minRx - math.floor(42 * u)))
         local rx = math.max(minRx, vw - rw - math.floor(50 * u))
-        local ry = fy + math.floor(34 * u)
-        local rh = math.floor(575 * u)
+        local ry = fy + math.floor(30 * u)
+        local rh = math.floor(605 * u)
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
 
-        local rTitle = makeText(tree, string.format("اللاعبون (%d / 8) · %s", #peers + 1, isPvp and "طور PvP" or "طور تعاون"), math.floor(21 * u), GOLD)
+        local modeShort = isHide and "الغميضة 👻" or (isPvp and "PvP 🔥" or "تعاون 🤝")
+        local rTitle = makeText(tree, string.format("اللاعبون (%d / 8) · %s", #peers + 1, modeShort), math.floor(21 * u), GOLD)
         if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(26 * u), ry + math.floor(22 * u)) end
 
+        local lv, _ = ipc.levelInfo(prof.xp or 0)
         local myRoleStr = isPvp and (gs.isPvpNeighbor and "🔴 الجار" or "🟢 متسلل") or (isHost and "المضيف" or "أنت")
-        local myChar = (isPvp and gs.isPvpNeighbor) and "MR. PETERSON" or (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameEn or "NICKY")
-        local meRow = makeText(tree, string.format("★ %s  (%s · %s)", prof.name, myRoleStr, myChar), math.floor(17 * u), (isPvp and gs.isPvpNeighbor) and RED or GREEN)
-        if meRow then addToCanvas(canvas, meRow, rx + math.floor(26 * u), ry + math.floor(66 * u)) end
+        local meRow = makeText(tree, string.format("★ %s  [Lv.%d · %s]", prof.name, lv, myRoleStr), math.floor(17 * u), (isPvp and gs.isPvpNeighbor) and RED or GREEN)
+        if meRow then addToCanvas(canvas, meRow, rx + math.floor(26 * u), ry + math.floor(64 * u)) end
 
-        local py = ry + math.floor(104 * u)
+        local py = ry + math.floor(102 * u)
         if #peers == 0 then
             local emptyT = makeText(tree, "بانتظار دخول خويك بالكود " .. invCode .. "...", smallFont, GREY)
             if emptyT then addToCanvas(canvas, emptyT, rx + math.floor(26 * u), py) end
         else
             for idx, pr in ipairs(peers) do
                 if idx > 7 then break end
-                local prIsNgh = isPvp and ((pr.oid ~= "" and pr.oid == gs.neighborOid) or pr.isPvpNeighbor)
+                local prIsNgh = isPvp and (ipc.oidMatch(pr.oid, gs.neighborOid) or pr.isPvpNeighbor)
                 local roleBadge = isPvp and (prIsNgh and "🔴 الجار" or "🟢 متسلل") or (puppet.CHARS[pr.charId] and puppet.CHARS[pr.charId].nameEn or "NICKY")
                 local line = string.format("● %s  [%s · %dms]", pr.name, roleBadge, pr.ping or 20)
                 local pt = makeText(tree, line, math.floor(16 * u), prIsNgh and RED or WHITE)
@@ -1004,19 +1018,21 @@ local function rebuildScreen(netState, prof, gs)
             end
         end
 
-        local guideY = ry + rh - math.floor(165 * u)
-        local g1 = makeText(tree, "الاختصارات والمميزات داخل اللعب:", smallFont, GOLD)
-        local g2 = makeText(tree, "M أو F8 : قائمة BODKA Online", math.floor(14 * u), WHITE)
-        local g3 = makeText(tree, "G : إعطاء الغرض اللي بيدك لخويك 🎁", math.floor(14 * u), CYAN)
-        local g4 = makeText(tree, "F5 : تخطي المشهد للجميع / صيحة تنبيه", math.floor(14 * u), WHITE)
-        local g5 = makeText(tree, "F6 : انتقال لخويك (تعاون) · F7 : علامة 3D", math.floor(14 * u), WHITE)
-        local g6 = makeText(tree, "F9 : إخفاء / إظهار الشريط العلوي", math.floor(14 * u), WHITE)
+        local guideY = ry + rh - math.floor(205 * u)
+        local g1 = makeText(tree, "الاختصارات والقدرات الخاصة (v3.0):", smallFont, GOLD)
+        local g2 = makeText(tree, "M / F8 : القائمة · G : أعطِ غرض لخويك 🎁", math.floor(14 * u), CYAN)
+        local g3 = makeText(tree, "H : نداء تكتيكي سريع (تعال / الجار عندي / مفتاح!)", math.floor(14 * u), WHITE)
+        local g4 = makeText(tree, "V : حس الجار (للجار) / تشتيت صوتي (للمتسلل)", math.floor(14 * u), GOLD)
+        local g5 = makeText(tree, "X : اندفاع الغضب للجار (سرعة فائقة 4 ثواني!)", math.floor(14 * u), RED)
+        local g6 = makeText(tree, "F5 : تخطي المشهد / تشتيت الجار AI", math.floor(14 * u), WHITE)
+        local g7 = makeText(tree, "F6 : نقل (تعاون) · F7 : علامة · F9 : إخفاء HUD", math.floor(14 * u), WHITE)
         if g1 then addToCanvas(canvas, g1, rx + math.floor(26 * u), guideY) end
-        if g2 then addToCanvas(canvas, g2, rx + math.floor(26 * u), guideY + math.floor(23 * u)) end
-        if g3 then addToCanvas(canvas, g3, rx + math.floor(26 * u), guideY + math.floor(45 * u)) end
-        if g4 then addToCanvas(canvas, g4, rx + math.floor(26 * u), guideY + math.floor(67 * u)) end
-        if g5 then addToCanvas(canvas, g5, rx + math.floor(26 * u), guideY + math.floor(89 * u)) end
-        if g6 then addToCanvas(canvas, g6, rx + math.floor(26 * u), guideY + math.floor(111 * u)) end
+        if g2 then addToCanvas(canvas, g2, rx + math.floor(26 * u), guideY + math.floor(24 * u)) end
+        if g3 then addToCanvas(canvas, g3, rx + math.floor(26 * u), guideY + math.floor(46 * u)) end
+        if g4 then addToCanvas(canvas, g4, rx + math.floor(26 * u), guideY + math.floor(68 * u)) end
+        if g5 then addToCanvas(canvas, g5, rx + math.floor(26 * u), guideY + math.floor(90 * u)) end
+        if g6 then addToCanvas(canvas, g6, rx + math.floor(26 * u), guideY + math.floor(112 * u)) end
+        if g7 then addToCanvas(canvas, g7, rx + math.floor(26 * u), guideY + math.floor(134 * u)) end
     end
 
     if selIdx < 1 then selIdx = 1 end
@@ -1231,26 +1247,46 @@ function M.tickHudAndTags(netState, markers, prof, gs)
             local barColor = { R = 1.0, G = 1.0, B = 1.0, A = 0.90 }
             if netState.status == "CONNECTING" then
                 barStr = "BODKA ONLINE  |  جاري الاتصال بسحابة Edge...  |  M / F8 القائمة"
-            elseif gs.mode == "PVP" then
-                if gs.isPvpNeighbor then
-                    barStr = string.format("🔴 أنت الجار (Mr. Peterson)  |  امسك المتسللين!  |  صيدات: %d  |  لاعبين: %d  |  M القائمة",
-                        gs.catchScore or 0, #peers + 1)
-                    barColor = { R = 0.55, G = 0.08, B = 0.08, A = 0.92 }
+            elseif gs.mode == "PVP" or gs.mode == "HIDE" then
+                local remSec = math.max(0, math.floor((gs.roundEndsAt or 0) - now))
+                local mm, ss = math.floor(remSec / 60), remSec % 60
+                local tStr = (gs.roundEndsAt and gs.roundEndsAt > 0) and string.format("%02d:%02d", mm, ss) or "--:--"
+                local hideRem = math.max(0, math.floor((gs.hideEndsAt or 0) - now))
+                if gs.mode == "HIDE" and hideRem > 0 then
+                    barStr = gs.isPvpNeighbor
+                        and string.format("👻 الغميضة — انتظر %d ثانية لين يتخبون المتسللين!", hideRem)
+                        or  string.format("👻 الغميضة — تخبّى بسرعة! باقي %d ثانية قبل يطلع الجار!", hideRem)
+                    barColor = { R = 0.25, G = 0.12, B = 0.45, A = 0.94 }
+                elseif gs.isPvpNeighbor then
+                    local vCd = math.max(0, math.ceil((gs.senseCdUntil or 0) - now))
+                    local xCd = math.max(0, math.ceil((gs.rageCdUntil or 0) - now))
+                    barStr = string.format("🔴 الجار | ⏱ %s | صيدات: %d | V حس(%s) · X غضب(%s) | M القائمة",
+                        tStr, gs.catchScore or 0, vCd > 0 and (vCd .. "s") or "جاهز", xCd > 0 and (xCd .. "s") or "جاهز")
+                    barColor = (gs.rageActiveUntil and now < gs.rageActiveUntil)
+                        and { R = 0.80, G = 0.05, B = 0.05, A = 0.96 }
+                        or  { R = 0.55, G = 0.08, B = 0.08, A = 0.92 }
                 elseif gs.distToThreat and gs.distToThreat <= 12.0 then
-                    barStr = string.format("⚠️ الجار الحقيقي (%s) قريب منك (%dm) — اهرب!!",
-                        gs.neighborName or "الجار", math.floor(gs.distToThreat + 0.5))
+                    barStr = string.format("⚠️ الجار الحقيقي (%s) قريب منك (%dm) — اهرب!! | ⏱ %s",
+                        gs.neighborName or "الجار", math.floor(gs.distToThreat + 0.5), tStr)
                     barColor = { R = 0.72, G = 0.06, B = 0.06, A = 0.95 }
                 else
-                    barStr = string.format("🟢 متسلل (PvP)  |  الجار: %s  |  صيدات: %d  |  G أعطِ غرض  |  M القائمة",
-                        gs.neighborName or "الجار", gs.catchScore or 0)
+                    local vCd = math.max(0, math.ceil((gs.lureCdUntil or 0) - now))
+                    barStr = string.format("🟢 متسلل | ⏱ %s | الجار: %s | صيدات: %d | V تشتيت(%s) · G غرض · H نداء",
+                        tStr, gs.neighborName or "الجار", gs.catchScore or 0, vCd > 0 and (vCd .. "s") or "جاهز")
                 end
             else
-                barStr = string.format(
-                    "BODKA تعاون  |  كود: %s  |  لاعبين: %d  |  %dms  |  G أعطِ غرض  ·  F5 مشهد  ·  F6 نقل  ·  M القائمة",
-                    netState.inviteCode ~= "" and netState.inviteCode or "LIVE",
-                    #peers + 1,
-                    netState.ping or 18
-                )
+                if gs.distToAiNeighbor and gs.distToAiNeighbor <= 11.0 then
+                    barStr = string.format("⚠️ الجار AI قريب منك (%dm)! | F5 تشتيت · G أعطِ غرض · H نداء",
+                        math.floor(gs.distToAiNeighbor + 0.5))
+                    barColor = { R = 0.65, G = 0.14, B = 0.05, A = 0.94 }
+                else
+                    barStr = string.format(
+                        "BODKA تعاون | %s | لاعبين: %d | %dms | G غرض · H نداء · F5 تشتيت/مشهد · F6 نقل",
+                        netState.inviteCode ~= "" and netState.inviteCode or "LIVE",
+                        #peers + 1,
+                        netState.ping or 18
+                    )
+                end
             end
             pcall(function()
                 hudBarText.border:SetVisibility(3)
@@ -1592,6 +1628,12 @@ function M.tickMenu(netState, prof, callbacks, gs)
             if callbacks and callbacks.onGiveItem then callbacks.onGiveItem() end
         elseif tok == "F5_ACT" and (not menuOpen) then
             if callbacks and callbacks.onF5Action then callbacks.onF5Action() end
+        elseif tok == "ABILITY_V" and (not menuOpen) then
+            if callbacks and callbacks.onAbilityV then callbacks.onAbilityV() end
+        elseif tok == "ABILITY_X" and (not menuOpen) then
+            if callbacks and callbacks.onAbilityX then callbacks.onAbilityX() end
+        elseif tok == "QUICK_COMM" and (not menuOpen) then
+            if callbacks and callbacks.onQuickComm then callbacks.onQuickComm() end
         elseif menuOpen then
             if tok == "UP" and #buttons > 0 then
                 for step = 1, #buttons do

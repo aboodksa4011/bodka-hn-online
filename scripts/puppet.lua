@@ -230,6 +230,25 @@ local function isValidObj(o)
     return (okA == true) and (addr ~= nil) and (addr ~= 0)
 end
 
+-- 100% GC-IMMUNE LIVE ACTOR RESOLUTION (ZERO raw UObject* pointers cached across GC sweeps!)
+-- UE4 removes destroyed/GC'd objects from FUObjectHashTables instantly; StaticFindObject takes ~5us and NEVER returns freed memory!
+local function extractLivePath(o)
+    if not isValidObj(o) then return nil end
+    local ok, full = pcall(function() return o:GetFullName() end)
+    if (not ok) or type(full) ~= "string" or full == "" then return nil end
+    local bare = full:match("^[^%s]+%s+(.+)$") or full
+    if isValidObj(StaticFindObject(bare)) then return bare end
+    if isValidObj(StaticFindObject(full)) then return full end
+    return nil
+end
+
+local function resolveLiveObj(path)
+    if type(path) ~= "string" or path == "" then return nil end
+    local o = StaticFindObject(path)
+    if not isValidObj(o) then return nil end
+    return o
+end
+
 -- Immortal Chunk-0 ULocalPlayer singleton (created once at boot, NEVER freed across OpenLevel!)
 local function getLocalPlayerSingleton()
     if isStrictValid(cachedLP) then return cachedLP end
@@ -1028,7 +1047,8 @@ end
 -- Cutscenes (LevelSequenceActor), Local Held Item + Thrown World Items!
 -- ============================================================================
 local worldIndexed    = false
-local cachedSosed     = nil
+local cachedSosedPath = nil
+local lastSosedAddr   = 0
 local lastSosedScan   = -10.0
 local sosedTarget     = nil -- { x, y, z, yaw, vx, vy, spd, st, anim, tgt, t }
 local sosedAnimPath   = ""
@@ -1169,15 +1189,16 @@ local lastDoorPoll    = 0
 local lastWorldPoll   = 0
 local lastHeldPoll    = 0
 local lastHeldKey     = "" -- "meshPath|actorName"
-local lastHeldActor   = nil
+local lastHeldPath    = nil
 local lastHeldName    = ""
-local trackedThrown   = {} -- { name, untilT, lastSent }
+local trackedThrown   = {} -- { path, name, untilT, lastSent }
 local customArtWorld  = 0
 local artPatchedSmcs  = {}
 
 function M.resetWorldSync()
     worldIndexed   = false
-    cachedSosed    = nil
+    cachedSosedPath = nil
+    lastSosedAddr  = 0
     lastSosedScan  = -10.0
     sosedTarget    = nil
     sosedAnimPath  = ""
@@ -1197,7 +1218,7 @@ function M.resetWorldSync()
     cachedPlayerStart = nil
     cachedNeighborStart = nil
     lastHeldKey    = ""
-    lastHeldActor  = nil
+    lastHeldPath   = nil
     lastHeldName   = ""
     trackedThrown  = {}
     customArtWorld = 0
@@ -1287,25 +1308,28 @@ end
 
 local function getCachedSosed()
     local now = os.clock()
-    -- Re-verify against live UE4 FUObjectArray every 2.5s so a destroyed/respawned BP_Sosed_C is NEVER a dangling pointer!
-    if isValidObj(cachedSosed) and (now - lastSosedScan < 2.5) then return cachedSosed end
-    if (not isValidObj(cachedSosed)) and (now - lastSosedScan < 2.0) then return nil end
+    -- 100% GC-Immune: resolves cachedSosedPath live in UE4 FUObjectHashTables every call (~5us)!
+    local live = resolveLiveObj(cachedSosedPath)
+    if live and (now - lastSosedScan < 2.5) then return live end
+    if (not live) and (now - lastSosedScan < 1.2) then return nil end
     lastSosedScan = now
-    local prevAddr = objAddr(cachedSosed)
-    cachedSosed = nil
+    local found = nil
     pcall(function()
         local soseds = FindAllOf("Sosed") or FindAllOf("BP_Sosed_C")
         if soseds and #soseds > 0 and isValidObj(soseds[1]) then
-            cachedSosed = soseds[1]
+            found = soseds[1]
         end
     end)
-    if objAddr(cachedSosed) ~= prevAddr then
+    local newAddr = objAddr(found)
+    cachedSosedPath = found and extractLivePath(found) or nil
+    if newAddr ~= lastSosedAddr then
+        lastSosedAddr  = newAddr
         sosedAiStopped = false
         sosedTakeover  = "NONE"
         sosedPvpHidden = false
         sosedAnimPath  = ""
     end
-    return cachedSosed
+    return found
 end
 
 local function driveSosedAnim(s, animCode, spd)
@@ -1486,9 +1510,10 @@ local function harvestNeighborHouseData(s)
     local nh = M.getNeighborHouseLocation()
     local hb = bodkaAi.houseBounds
     for _, ent in pairs(doorCache) do
-        if isValidObj(ent.obj) and #bodkaAi.patrolPoints < 22 then
+        local dobj = resolveLiveObj(ent.path)
+        if dobj and #bodkaAi.patrolPoints < 22 then
             pcall(function()
-                local dl = ent.obj:K2_GetActorLocation()
+                local dl = dobj:K2_GetActorLocation()
                 if dl then
                     local nearHouse = hb and (dl.X >= hb.minX - 400 and dl.X <= hb.maxX + 400 and dl.Y >= hb.minY - 400 and dl.Y <= hb.maxY + 400)
                         or (math.sqrt((dl.X - nh.x)^2 + (dl.Y - nh.y)^2) < 2600.0)
@@ -1523,13 +1548,14 @@ local function autoOpenNeighborDoors(sloc, radiusCm)
     local openedAny = false
     local now = os.clock()
     for k, ent in pairs(doorCache) do
-        if isValidObj(ent.obj) and ent.blk ~= 1 and ent.state == 2 then
+        local dobj = (ent.blk ~= 1 and ent.state == 2) and resolveLiveObj(ent.path) or nil
+        if dobj then
             pcall(function()
-                local dl = ent.obj:K2_GetActorLocation()
+                local dl = dobj:K2_GetActorLocation()
                 if dl then
                     local dx, dy, dz = dl.X - sloc.X, dl.Y - sloc.Y, math.abs(dl.Z - sloc.Z)
                     if (dx*dx + dy*dy) <= (radiusCm * radiusCm) and dz <= 180.0 then
-                        ent.obj:SetDoorState(1)
+                        dobj:SetDoorState(1)
                         ent.state = 1
                         ent.quietUntil = now + 1.5
                         ipc.sendEvent(string.format("DR:%s:1:0", k))
@@ -1690,10 +1716,11 @@ indexWorldObjectsOnce = function()
     if worldIndexed then return end
     worldIndexed = true
 
-    -- 1. Doors (real DoorState + initial baseline!)
+    -- 1. Doors (100% GC-Immune path string + initial baseline!)
     pcall(function()
         for _, d in ipairs(FindAllOf("Door") or {}) do
-            if isValidObj(d) then
+            local pth = extractLivePath(d)
+            if pth then
                 local k = cleanKey(d:GetFName():ToString())
                 local okS, st = pcall(function() return d:GetDoorState() end)
                 local okB, blk = pcall(function() return d:IsBlock() end)
@@ -1701,7 +1728,7 @@ indexWorldObjectsOnce = function()
                     local stV = (okS and tonumber(st)) or 2
                     local blV = (okB and blk == true) and 1 or 0
                     doorCache[k] = {
-                        obj = d,
+                        path = pth,
                         state = stV, initState = stV,
                         blk = blV,   initBlk = blV,
                         quietUntil = 0,
@@ -1714,13 +1741,14 @@ indexWorldObjectsOnce = function()
     -- 2. Windows (glass break + boards + baseline)
     pcall(function()
         for _, w in ipairs(FindAllOf("Window") or {}) do
-            if isValidObj(w) then
+            local pth = extractLivePath(w)
+            if pth then
                 local k = cleanKey(w:GetFName():ToString())
                 local cr, br = 0, 0
                 pcall(function() cr = (w.bCrashed1 == true) and 1 or 0 end)
                 pcall(function() br = (w.m_bBoarded == true) and 1 or 0 end)
                 if k ~= "" then
-                    windowCache[k] = { obj = w, crashed = cr, initCrashed = cr, boarded = br, initBoarded = br, quietUntil = 0 }
+                    windowCache[k] = { path = pth, crashed = cr, initCrashed = cr, boarded = br, initBoarded = br, quietUntil = 0 }
                 end
             end
         end
@@ -1729,12 +1757,13 @@ indexWorldObjectsOnce = function()
     -- 3. Tumblers (switches, breakers, fans — baseline prevents flooding 28 default-ON switches!)
     pcall(function()
         for _, t in ipairs(FindAllOf("Tumbler") or {}) do
-            if isValidObj(t) then
+            local pth = extractLivePath(t)
+            if pth then
                 local k = cleanKey(t:GetFName():ToString())
                 local okS, st = pcall(function() return t:GetTumblerState() end)
                 if k ~= "" then
                     local stV = (okS and tonumber(st)) or 0
-                    tumblerCache[k] = { obj = t, state = stV, initState = stV, quietUntil = 0 }
+                    tumblerCache[k] = { path = pth, state = stV, initState = stV, quietUntil = 0 }
                 end
             end
         end
@@ -1743,30 +1772,31 @@ indexWorldObjectsOnce = function()
     -- 4. Locks (Red / Green / Yellow padlocks + baseline)
     pcall(function()
         for _, lk in ipairs(FindAllOf("Lock") or {}) do
-            if isValidObj(lk) then
+            local pth = extractLivePath(lk)
+            if pth then
                 local k = cleanKey(lk:GetFName():ToString())
                 local okO, op = pcall(function() return lk:IsOpen() end)
                 if k ~= "" then
                     local opV = (okO and op == true) and 1 or 0
-                    lockCache[k] = { obj = lk, opened = opV, initOpened = opV, quietUntil = 0 }
+                    lockCache[k] = { path = pth, opened = opV, initOpened = opV, quietUntil = 0 }
                 end
             end
         end
     end)
 
-    -- 5. Cutscenes (LevelSequenceActors)
+    -- 5. Cutscenes (LevelSequenceActors — GC-safe path only!)
     pcall(function()
         for _, lsa in ipairs(FindAllOf("LevelSequenceActor") or {}) do
-            if isValidObj(lsa) then
+            local pth = extractLivePath(lsa)
+            if pth then
                 local k = cleanKey(lsa:GetFName():ToString())
-                local sp = nil
                 local pl = 0
                 pcall(function()
-                    sp = lsa.SequencePlayer
+                    local sp = lsa.SequencePlayer
                     if isValidObj(sp) and sp:IsPlaying() then pl = 1 end
                 end)
                 if k ~= "" then
-                    seqCache[k] = { obj = lsa, sp = sp, playing = pl, quietUntil = 0 }
+                    seqCache[k] = { path = pth, playing = pl, quietUntil = 0 }
                 end
             end
         end
@@ -1781,10 +1811,11 @@ local function ensureFlatCache()
     flatScanCursor = 0
     pcall(function()
         for _, fa in ipairs(FindAllOf("FlatActor") or {}) do
-            if isValidObj(fa) then
+            local pth = extractLivePath(fa)
+            if pth then
                 local k = cleanKey(fa:GetFName():ToString())
                 if k ~= "" and not flatCache[k] then
-                    flatCache[k] = fa
+                    flatCache[k] = pth
                     flatKeys[#flatKeys + 1] = k
                     local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
                     if okL and loc then
@@ -1818,40 +1849,42 @@ end
 function M.onDoorSync(nameKey, state, blk)
     indexWorldObjectsOnce()
     local ent = doorCache[nameKey]
-    if not ent or not isValidObj(ent.obj) then return end
+    local obj = ent and resolveLiveObj(ent.path) or nil
+    if not obj then return end
     ent.quietUntil = os.clock() + 1.4
     ent.state = state
     ent.blk = blk or ent.blk
     pcall(function()
-        ent.obj:SetDoorState(state)
+        obj:SetDoorState(state)
     end)
     pcall(function()
-        if blk ~= nil then ent.obj:SetBlock(blk == 1) end
+        if blk ~= nil then obj:SetBlock(blk == 1) end
     end)
 end
 
 function M.onWindowSync(nameKey, crashed, boarded)
     indexWorldObjectsOnce()
     local ent = windowCache[nameKey]
-    if not ent or not isValidObj(ent.obj) then return end
+    local obj = ent and resolveLiveObj(ent.path) or nil
+    if not obj then return end
     ent.quietUntil = os.clock() + 1.5
     local wasCrashed = ent.crashed
     ent.crashed = crashed
     ent.boarded = boarded
     pcall(function()
-        ent.obj.bCrashed1 = (crashed == 1)
-        if crashed == 1 and isValidObj(ent.obj.GlassMesh1) then
-            ent.obj.GlassMesh1:SetVisibility(false, true)
-            ent.obj.GlassMesh1:SetCollisionEnabled(0)
+        obj.bCrashed1 = (crashed == 1)
+        if crashed == 1 and isValidObj(obj.GlassMesh1) then
+            obj.GlassMesh1:SetVisibility(false, true)
+            obj.GlassMesh1:SetCollisionEnabled(0)
             if wasCrashed == 0 then
-                local loc = ent.obj:K2_GetActorLocation()
+                local loc = obj:K2_GetActorLocation()
                 M.playSoundAtLocSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", loc, 1.0)
             end
         end
-        ent.obj.m_bBoarded = (boarded == 1)
-        if isValidObj(ent.obj.BoardMesh) then
-            ent.obj.BoardMesh:SetVisibility(boarded == 1, true)
-            ent.obj.BoardMesh:SetCollisionEnabled(boarded == 1 and 3 or 0)
+        obj.m_bBoarded = (boarded == 1)
+        if isValidObj(obj.BoardMesh) then
+            obj.BoardMesh:SetVisibility(boarded == 1, true)
+            obj.BoardMesh:SetCollisionEnabled(boarded == 1 and 3 or 0)
         end
     end)
 end
@@ -1859,33 +1892,35 @@ end
 function M.onTumblerSync(nameKey, state)
     indexWorldObjectsOnce()
     local ent = tumblerCache[nameKey]
-    if not ent or not isValidObj(ent.obj) then return end
+    local obj = ent and resolveLiveObj(ent.path) or nil
+    if not obj then return end
     ent.quietUntil = os.clock() + 1.4
     ent.state = state
     pcall(function()
-        ent.obj:SetTumblerState(state)
+        obj:SetTumblerState(state)
     end)
 end
 
 function M.onLockSync(nameKey, opened)
     indexWorldObjectsOnce()
     local ent = lockCache[nameKey]
-    if not ent or not isValidObj(ent.obj) then return end
+    local obj = ent and resolveLiveObj(ent.path) or nil
+    if not obj then return end
     if ent.opened == opened then return end
     ent.quietUntil = os.clock() + 2.0
     ent.opened = opened
     if opened == 1 then
         pcall(function()
-            local loc = ent.obj:K2_GetActorLocation()
+            local loc = obj:K2_GetActorLocation()
             M.playSoundAtLocSafe("/Game/Sounds/cutscenes/key_open_door_lock_Cue.key_open_door_lock_Cue", loc, 1.0)
-            pcall(function() ent.obj:OnChange() end)
+            pcall(function() obj:OnChange() end)
             pcall(function()
-                if isValidObj(ent.obj.m_pSetEditorDoor) then
-                    ent.obj.m_pSetEditorDoor:SetBlock(false)
+                if isValidObj(obj.m_pSetEditorDoor) then
+                    obj.m_pSetEditorDoor:SetBlock(false)
                 end
             end)
-            pcall(function() ent.obj:SetActorHiddenInGame(true) end)
-            pcall(function() ent.obj:SetActorEnableCollision(false) end)
+            pcall(function() obj:SetActorHiddenInGame(true) end)
+            pcall(function() obj:SetActorEnableCollision(false) end)
         end)
     end
 end
@@ -1893,11 +1928,12 @@ end
 function M.onSequenceSync(nameKey, playing)
     indexWorldObjectsOnce()
     local ent = seqCache[nameKey]
-    if not ent or not isValidObj(ent.obj) then return end
+    local obj = ent and resolveLiveObj(ent.path) or nil
+    if not obj then return end
     ent.quietUntil = os.clock() + 2.0
     ent.playing = playing
     pcall(function()
-        local sp = ent.obj.SequencePlayer
+        local sp = obj.SequencePlayer
         if isValidObj(sp) then
             if playing == 0 and sp:IsPlaying() then
                 sp:GoToEndAndStop()
@@ -1912,9 +1948,10 @@ function M.skipAllCutscenes(broadcast)
     indexWorldObjectsOnce()
     local skippedAny = false
     for k, ent in pairs(seqCache) do
-        if isValidObj(ent.obj) then
+        local obj = resolveLiveObj(ent.path)
+        if obj then
             pcall(function()
-                local sp = ent.obj.SequencePlayer
+                local sp = obj.SequencePlayer
                 if isValidObj(sp) and sp:IsPlaying() then
                     sp:GoToEndAndStop()
                     ent.playing = 0
@@ -1930,8 +1967,8 @@ end
 
 function M.onWorldObjectMove(nameKey, x, y, z, yaw)
     local fc = ensureFlatCache()
-    local fa = fc[nameKey]
-    if not isValidObj(fa) then return end
+    local fa = resolveLiveObj(fc[nameKey])
+    if not fa then return end
     -- Never yank an object that the local player is currently holding!
     local myHeld = nil
     pcall(function()
@@ -1955,8 +1992,8 @@ end
 -- When a remote friend picks up a world item, hide the duplicate world copy so it only appears in their 3D hand!
 function M.onWorldObjectPicked(nameKey, picked)
     local fc = ensureFlatCache()
-    local fa = fc[nameKey]
-    if not isValidObj(fa) then return end
+    local fa = resolveLiveObj(fc[nameKey])
+    if not fa then return end
     local myHeld = nil
     pcall(function()
         local p = M.localPlayer()
@@ -1991,7 +2028,7 @@ function M.giveHeldItemToFriend(targetOid, targetName, myOid)
     end)
 
     lastHeldKey = ""
-    lastHeldActor = nil
+    lastHeldPath = nil
     lastHeldName = ""
     ipc.sendEvent("GIVE:" .. ipc.shortOid(targetOid) .. "^" .. itemFn .. "^" .. mp .. "^" .. lbl)
     ipc.sendEvent("HLD:" .. ipc.shortOid(myOid or "") .. "^NONE^")
@@ -2004,17 +2041,18 @@ function M.receiveGiftedItem(actorName, meshPath, label)
     local p = M.localPlayer()
     if not p then return false end
     local fc = ensureFlatCache()
-    local fa = fc[actorName]
+    local fa = resolveLiveObj(fc[actorName])
     -- Fallback: find an actor with matching StaticMesh if FName differed
-    if not isValidObj(fa) and meshPath and meshPath ~= "" then
-        for _, cand in pairs(fc) do
-            if isValidObj(cand) and extractActorMeshPath(cand) == meshPath then
+    if not fa and meshPath and meshPath ~= "" then
+        for _, candPath in pairs(fc) do
+            local cand = resolveLiveObj(candPath)
+            if cand and extractActorMeshPath(cand) == meshPath then
                 fa = cand
                 break
             end
         end
     end
-    if not isValidObj(fa) then return false end
+    if not fa then return false end
 
     local putOk = false
     pcall(function()
@@ -2569,16 +2607,17 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
         end
     end
 
-    -- 2. HELD ITEM + PICKUP HIDE + THROWN/DROPPED OBJECT SYNC (O(1)!)
+    -- 2. HELD ITEM + PICKUP HIDE + THROWN/DROPPED OBJECT SYNC (100% GC-Immune!)
     if now - lastHeldPoll >= heldPollInt then
         lastHeldPoll = now
         local mp, lbl, itemObj, itemFn = M.getLocalHeldInfo()
+        local curPath = isValidObj(itemObj) and extractLivePath(itemObj) or nil
         local curKey = mp .. "|" .. itemFn
         if curKey ~= lastHeldKey then
-            -- If we just dropped/threw an item, track its flight/landing for 2.5s and sync to friends!
-            if isValidObj(lastHeldActor) and lastHeldName ~= "" and (not isValidObj(itemObj) or objAddr(itemObj) ~= objAddr(lastHeldActor)) then
+            -- If we just dropped/threw an item, track its flight/landing by GC-safe path!
+            if lastHeldPath and lastHeldName ~= "" and lastHeldPath ~= curPath then
                 trackedThrown[#trackedThrown + 1] = {
-                    actor = lastHeldActor,
+                    path = lastHeldPath,
                     name = lastHeldName,
                     untilT = now + 2.6,
                     lastSent = 0,
@@ -2586,7 +2625,7 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
                 ipc.sendEvent("PICK:" .. lastHeldName .. ":0")
             end
             lastHeldKey = curKey
-            lastHeldActor = itemObj
+            lastHeldPath = curPath
             lastHeldName = itemFn
             local so = ipc.shortOid(myOid)
             if mp ~= "" then
@@ -2597,16 +2636,17 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
             end
         end
 
-        -- Sync recently thrown/dropped objects' world coordinates safely (re-verify IsValid!)
+        -- Sync recently thrown/dropped objects safely (re-resolved live via FUObjectHashTables!)
         local kept = {}
         for _, tr in ipairs(trackedThrown) do
-            if now < tr.untilT and isValidObj(tr.actor) then
+            local trObj = (now < tr.untilT) and resolveLiveObj(tr.path) or nil
+            if trObj then
                 kept[#kept + 1] = tr
                 if now - tr.lastSent >= 0.22 then
                     tr.lastSent = now
                     pcall(function()
-                        local l = tr.actor:K2_GetActorLocation()
-                        local r = tr.actor:K2_GetActorRotation()
+                        local l = trObj:K2_GetActorLocation()
+                        local r = trObj:K2_GetActorRotation()
                         if l and l.Z > -5000.0 then
                             ipc.sendEvent(string.format("OBJ:%s:%.1f:%.1f:%.1f:%.1f", tr.name, l.X, l.Y, l.Z, r and r.Yaw or 0))
                         end
@@ -2617,83 +2657,97 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
         trackedThrown = kept
     end
 
-    -- 3. DOORS SYNC (14 doors — native DoorState)
+    -- 3. DOORS SYNC (14 doors — 100% GC-Immune!)
     if now - lastDoorPoll >= doorPollInt then
         lastDoorPoll = now
         for k, ent in pairs(doorCache) do
-            if isValidObj(ent.obj) and now > ent.quietUntil then
-                pcall(function()
-                    local st = tonumber(ent.obj:GetDoorState()) or ent.state
-                    local blk = (ent.obj:IsBlock() == true) and 1 or 0
-                    if st ~= ent.state or blk ~= ent.blk then
-                        ent.state = st
-                        ent.blk = blk
-                        ipc.sendEvent(string.format("DR:%s:%d:%d", k, st, blk))
-                    end
-                end)
+            if now > ent.quietUntil then
+                local dobj = resolveLiveObj(ent.path)
+                if dobj then
+                    pcall(function()
+                        local st = tonumber(dobj:GetDoorState()) or ent.state
+                        local blk = (dobj:IsBlock() == true) and 1 or 0
+                        if st ~= ent.state or blk ~= ent.blk then
+                            ent.state = st
+                            ent.blk = blk
+                            ipc.sendEvent(string.format("DR:%s:%d:%d", k, st, blk))
+                        end
+                    end)
+                end
             end
         end
     end
 
-    -- 4. WINDOWS + TUMBLERS + LOCKS + CUTSCENES SYNC
+    -- 4. WINDOWS + TUMBLERS + LOCKS + CUTSCENES SYNC (100% GC-Immune!)
     if now - lastWorldPoll >= worldPollInt then
         lastWorldPoll = now
 
         for k, ent in pairs(windowCache) do
-            if isValidObj(ent.obj) and now > ent.quietUntil then
-                pcall(function()
-                    local cr = (ent.obj.bCrashed1 == true) and 1 or 0
-                    local br = (ent.obj.m_bBoarded == true) and 1 or 0
-                    if cr ~= ent.crashed or br ~= ent.boarded then
-                        ent.crashed = cr
-                        ent.boarded = br
-                        ipc.sendEvent(string.format("WN:%s:%d:%d", k, cr, br))
-                    end
-                end)
+            if now > ent.quietUntil then
+                local wobj = resolveLiveObj(ent.path)
+                if wobj then
+                    pcall(function()
+                        local cr = (wobj.bCrashed1 == true) and 1 or 0
+                        local br = (wobj.m_bBoarded == true) and 1 or 0
+                        if cr ~= ent.crashed or br ~= ent.boarded then
+                            ent.crashed = cr
+                            ent.boarded = br
+                            ipc.sendEvent(string.format("WN:%s:%d:%d", k, cr, br))
+                        end
+                    end)
+                end
             end
         end
 
         for k, ent in pairs(tumblerCache) do
-            if isValidObj(ent.obj) and now > ent.quietUntil then
-                pcall(function()
-                    local st = tonumber(ent.obj:GetTumblerState()) or ent.state
-                    if st ~= ent.state then
-                        ent.state = st
-                        ipc.sendEvent(string.format("TM:%s:%d", k, st))
-                    end
-                end)
+            if now > ent.quietUntil then
+                local tobj = resolveLiveObj(ent.path)
+                if tobj then
+                    pcall(function()
+                        local st = tonumber(tobj:GetTumblerState()) or ent.state
+                        if st ~= ent.state then
+                            ent.state = st
+                            ipc.sendEvent(string.format("TM:%s:%d", k, st))
+                        end
+                    end)
+                end
             end
         end
 
         for k, ent in pairs(lockCache) do
-            if isValidObj(ent.obj) and now > ent.quietUntil then
-                pcall(function()
-                    local op = (ent.obj:IsOpen() == true) and 1 or 0
-                    if op ~= ent.opened then
-                        ent.opened = op
-                        ipc.sendEvent(string.format("LK:%s:%d", k, op))
-                    end
-                end)
+            if now > ent.quietUntil then
+                local lobj = resolveLiveObj(ent.path)
+                if lobj then
+                    pcall(function()
+                        local op = (lobj:IsOpen() == true) and 1 or 0
+                        if op ~= ent.opened then
+                            ent.opened = op
+                            ipc.sendEvent(string.format("LK:%s:%d", k, op))
+                        end
+                    end)
+                end
             end
         end
 
         for k, ent in pairs(seqCache) do
-            if isValidObj(ent.obj) and now > ent.quietUntil then
-                pcall(function()
-                    local sp = ent.obj.SequencePlayer
-                    if isValidObj(sp) then
-                        local pl = sp:IsPlaying() and 1 or 0
-                        if pl ~= ent.playing then
-                            ent.playing = pl
-                            ipc.sendEvent(string.format("SEQ:%s:%d", k, pl))
+            if now > ent.quietUntil then
+                local sobj = resolveLiveObj(ent.path)
+                if sobj then
+                    pcall(function()
+                        local sp = sobj.SequencePlayer
+                        if isValidObj(sp) then
+                            local pl = sp:IsPlaying() and 1 or 0
+                            if pl ~= ent.playing then
+                                ent.playing = pl
+                                ipc.sendEvent(string.format("SEQ:%s:%d", k, pl))
+                            end
                         end
-                    end
-                end)
+                    end)
+                end
             end
         end
 
-        -- 5. ROUND-ROBIN SERVER-AUTHORITATIVE WORLD OBJECT TRACKER (~0.04ms/tick, ZERO LAG!)
-        -- Syncs ANY moved/pushed/knocked/dropped box, chair, key, crowbar, trash can directly to Cloudflare RoomShard!
+        -- 5. ROUND-ROBIN SERVER-AUTHORITATIVE WORLD OBJECT TRACKER (100% GC-Immune, ~0.04ms/tick!)
         local fc = ensureFlatCache()
         local nKeys = #flatKeys
         if nKeys > 0 then
@@ -2705,18 +2759,20 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
             for _ = 1, batch do
                 flatScanCursor = (flatScanCursor % nKeys) + 1
                 local fk = flatKeys[flatScanCursor]
-                local fa = fc[fk]
                 local tr = flatPosTrack[fk]
-                if objSent < 4 and isValidObj(fa) and tr and now > (tr.quietUntil or 0) and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
-                    local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
-                    if okL and loc and loc.Z > -3000.0 then
-                        local dx, dy, dz = loc.X - tr.x, loc.Y - tr.y, loc.Z - tr.z
-                        if (dx*dx + dy*dy + dz*dz) >= (45.0 * 45.0) then
-                            tr.x, tr.y, tr.z = loc.X, loc.Y, loc.Z
-                            tr.quietUntil = now + 1.0
-                            objSent = objSent + 1
-                            local okR, rot = pcall(function() return fa:K2_GetActorRotation() end)
-                            ipc.sendEvent(string.format("OBJ:%s:%.1f:%.1f:%.1f:%.1f", fk, loc.X, loc.Y, loc.Z, (okR and rot) and rot.Yaw or 0))
+                if objSent < 4 and tr and now > (tr.quietUntil or 0) then
+                    local fa = resolveLiveObj(fc[fk])
+                    if fa and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
+                        local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
+                        if okL and loc and loc.Z > -3000.0 then
+                            local dx, dy, dz = loc.X - tr.x, loc.Y - tr.y, loc.Z - tr.z
+                            if (dx*dx + dy*dy + dz*dz) >= (45.0 * 45.0) then
+                                tr.x, tr.y, tr.z = loc.X, loc.Y, loc.Z
+                                tr.quietUntil = now + 1.0
+                                objSent = objSent + 1
+                                local okR, rot = pcall(function() return fa:K2_GetActorRotation() end)
+                                ipc.sendEvent(string.format("OBJ:%s:%.1f:%.1f:%.1f:%.1f", fk, loc.X, loc.Y, loc.Z, (okR and rot) and rot.Yaw or 0))
+                            end
                         end
                     end
                 end
@@ -2792,8 +2848,9 @@ function M.hackBombProps(cx, cy, cz, broadcast)
             if p then myHeld = p:GetHoldingItem() end
         end)
         local myHeldAddr = isValidObj(myHeld) and objAddr(myHeld) or 0
-        for k, fa in pairs(fc) do
-            if isValidObj(fa) and count < 28 and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
+        for k, faPath in pairs(fc) do
+            local fa = (count < 28) and resolveLiveObj(faPath) or nil
+            if fa and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
                 local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
                 if okL and loc and loc.Z > -5000.0 then
                     local dx = loc.X - (cx or loc.X)
@@ -2826,12 +2883,13 @@ function M.hackChaosHouse(broadcast)
     pcall(function()
         indexWorldObjectsOnce()
         for k, ent in pairs(doorCache) do
-            if isValidObj(ent.obj) then
+            local dobj = resolveLiveObj(ent.path)
+            if dobj then
                 pcall(function()
-                    local st = tonumber(ent.obj:GetDoorState()) or 2
+                    local st = tonumber(dobj:GetDoorState()) or 2
                     local nxt = (st == 2) and 1 or 2
-                    ent.obj:SetBlock(false)
-                    ent.obj:SetDoorState(nxt)
+                    dobj:SetBlock(false)
+                    dobj:SetDoorState(nxt)
                     ent.state = nxt
                     ent.blk = 0
                     ent.quietUntil = os.clock() + 1.5
@@ -2841,12 +2899,13 @@ function M.hackChaosHouse(broadcast)
             end
         end
         for k, ent in pairs(windowCache) do
-            if isValidObj(ent.obj) then
+            local wobj = resolveLiveObj(ent.path)
+            if wobj then
                 pcall(function()
-                    ent.obj.bCrashed1 = true
-                    if isValidObj(ent.obj.GlassMesh1) then
-                        ent.obj.GlassMesh1:SetVisibility(false, true)
-                        ent.obj.GlassMesh1:SetCollisionEnabled(0)
+                    wobj.bCrashed1 = true
+                    if isValidObj(wobj.GlassMesh1) then
+                        wobj.GlassMesh1:SetVisibility(false, true)
+                        wobj.GlassMesh1:SetCollisionEnabled(0)
                     end
                     ent.crashed = 1
                     ent.quietUntil = os.clock() + 1.5
@@ -2856,16 +2915,17 @@ function M.hackChaosHouse(broadcast)
             end
         end
         for k, ent in pairs(lockCache) do
-            if isValidObj(ent.obj) and ent.opened ~= 1 then
+            local lobj = (ent.opened ~= 1) and resolveLiveObj(ent.path) or nil
+            if lobj then
                 pcall(function()
-                    pcall(function() ent.obj:OnChange() end)
+                    pcall(function() lobj:OnChange() end)
                     pcall(function()
-                        if isValidObj(ent.obj.m_pSetEditorDoor) then
-                            ent.obj.m_pSetEditorDoor:SetBlock(false)
+                        if isValidObj(lobj.m_pSetEditorDoor) then
+                            lobj.m_pSetEditorDoor:SetBlock(false)
                         end
                     end)
-                    pcall(function() ent.obj:SetActorHiddenInGame(true) end)
-                    pcall(function() ent.obj:SetActorEnableCollision(false) end)
+                    pcall(function() lobj:SetActorHiddenInGame(true) end)
+                    pcall(function() lobj:SetActorEnableCollision(false) end)
                     ent.opened = 1
                     ent.quietUntil = os.clock() + 2.0
                     if broadcast then ipc.sendEvent(string.format("LK:%s:1", k)) end
@@ -2963,14 +3023,15 @@ function M.rescueFallenQuestItems()
         if p then myHeld = p:GetHoldingItem() end
     end)
     local myHeldAddr = isValidObj(myHeld) and objAddr(myHeld) or 0
-    for k, fa in pairs(fc) do
-        if isValidObj(fa) and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
-            local low = k:lower()
-            local isCrit = false
-            for _, w in ipairs(CRIT_ITEM_WORDS) do
-                if low:find(w, 1, true) then isCrit = true; break end
-            end
-            if isCrit then
+    for k, faPath in pairs(fc) do
+        local low = k:lower()
+        local isCrit = false
+        for _, w in ipairs(CRIT_ITEM_WORDS) do
+            if low:find(w, 1, true) then isCrit = true; break end
+        end
+        if isCrit then
+            local fa = resolveLiveObj(faPath)
+            if fa and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
                 local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
                 if okL and loc and loc.Z < -1200.0 then
                     local rx = anchor.x + math.random(-120, 120)

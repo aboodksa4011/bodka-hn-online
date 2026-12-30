@@ -1,8 +1,10 @@
--- BODKA Hello Neighbor Online — 3D Friend Puppets, Animations, Acts & World Sync
+-- BODKA Hello Neighbor Online v2.0 — Full 3D Puppets, Directional Animations, Held Items,
+-- Full World Sync (Neighbor AI, Doors, Windows, Tumblers, Locks, Cutscenes, Thrown Items)
+-- & PvP Neighbor Hunt Engine (UE4SS Lua 5.4, Chunk-1 Safe!)
 local ipc = require("ipc")
 local M = {}
 
--- Verified Hello Neighbor 1 Characters & Assets
+-- Verified Hello Neighbor 1 Characters & Real Directional AnimSequences
 M.CHARS = {
     [0] = {
         id = 0,
@@ -39,16 +41,37 @@ M.CHARS = {
         scale  = 0.92,
         headZ  = 198.0,
         sosed  = true,
-        anims  = {
-            idle = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Idle.neighbour_lowpoly_Anim_rig_Idle",
-            walk = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Walking.neighbour_lowpoly_Anim_rig_Walking",
-            run  = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_RunAttack.neighbour_lowpoly_Anim_rig_RunAttack",
-        }
     },
 }
 M.CHAR_COUNT = 4
 
--- Verified Hello Neighbor 1 Acts / Maps (full UE4 package paths!)
+-- Verified Player & Neighbor AnimSequences (direct SingleNode playback works 100% smoothly!)
+local PLAYER_ANIMS = {
+    idle        = "/Game/Player/hands/player_body_Anim_rig_idle_player.player_body_Anim_rig_idle_player",
+    walk_f      = "/Game/Player/hands/player_body_Anim_rig_Walking.player_body_Anim_rig_Walking",
+    walk_b      = "/Game/Player/hands/player_body_Anim_rig_Walking_backward.player_body_Anim_rig_Walking_backward",
+    walk_l      = "/Game/Player/hands/player_body_Anim_rig_walking_left.player_body_Anim_rig_walking_left",
+    walk_r      = "/Game/Player/hands/player_body_Anim_rig_walking_right.player_body_Anim_rig_walking_right",
+    run_f       = "/Game/Player/hands/player_body_Anim_rig_RunCasual.player_body_Anim_rig_RunCasual",
+    run_b       = "/Game/Player/hands/run_backward_Anim.run_backward_Anim",
+    run_l       = "/Game/Player/hands/player_body_Anim_rig_run_left.player_body_Anim_rig_run_left",
+    run_r       = "/Game/Player/hands/player_body_Anim_rig_run_right.player_body_Anim_rig_run_right",
+    crouch_idle = "/Game/Player/hands/player_body_Anim_rig_crouch_idle.player_body_Anim_rig_crouch_idle",
+    crouch_f    = "/Game/Player/hands/player_body_Anim_rig_crouch_walking_forward.player_body_Anim_rig_crouch_walking_forward",
+    crouch_b    = "/Game/Player/hands/player_body_Anim_rig_crouch_walking_backward.player_body_Anim_rig_crouch_walking_backward",
+    crouch_l    = "/Game/Player/hands/player_body_Anim_rig_crouch_walking_left.player_body_Anim_rig_crouch_walking_left",
+    crouch_r    = "/Game/Player/hands/player_body_Anim_rig_crouch_walking_right.player_body_Anim_rig_crouch_walking_right",
+    jump        = "/Game/Player/hands/player_body_Anim_rig_jump_cycle.player_body_Anim_rig_jump_cycle",
+}
+
+local SOSED_ANIMS = {
+    idle  = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Idle.neighbour_lowpoly_Anim_rig_Idle",
+    walk  = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_Walking.neighbour_lowpoly_Anim_rig_Walking",
+    run   = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_RunAttack.neighbour_lowpoly_Anim_rig_RunAttack",
+    catch = "/Game/Sosed/Animations/neighbour_lowpoly_Anim_rig_grabbed2.neighbour_lowpoly_Anim_rig_grabbed2",
+}
+
+-- Verified Hello Neighbor 1 Acts / Maps
 M.STAGES = {
     { id = 1, map = "/Game/Maps/Act1/Act1_Main",                  short = "Act1_Main",                  nameAr = "Act 1 — المنزل الأول",  nameEn = "ACT 1" },
     { id = 2, map = "/Game/Maps/Act1_Basement/Act1_Basement_Main",short = "Act1_Basement_Main",         nameAr = "Act 1 — القبو السري",   nameEn = "ACT 1 BASEMENT" },
@@ -56,6 +79,66 @@ M.STAGES = {
     { id = 4, map = "/Game/Maps/Act3/Act3_Main_Level_PlayerHouse",short = "Act3_Main_Level_PlayerHouse",nameAr = "Act 3 — العودة للحي",   nameEn = "ACT 3" },
     { id = 5, map = "/Game/Maps/Act3/Finale/FinaleMain",          short = "FinaleMain",                 nameAr = "النهاية — المواجهة",    nameEn = "FINALE" },
 }
+
+-- Friendly Arabic labels for commonly held Hello Neighbor items
+local ITEM_LABELS = {
+    { "key",        "مفتاح" },
+    { "crowbar",    "عتلة" },
+    { "wrench",     "مفتاح ربط" },
+    { "hammer",     "مطرقة" },
+    { "box",        "صندوق" },
+    { "chair",      "كرسي" },
+    { "trash",      "سلة" },
+    { "bin",        "سلة" },
+    { "bucket",     "دلو" },
+    { "flashlight", "كشاف" },
+    { "lamp",       "مصباح" },
+    { "bulb",       "لمبة" },
+    { "magnet",     "مغناطيس" },
+    { "apple",      "تفاحة" },
+    { "banana",     "موزة" },
+    { "bread",      "خبز" },
+    { "milk",       "حليب" },
+    { "bottle",     "زجاجة" },
+    { "kettle",     "إبريق" },
+    { "umbrella",   "مظلة" },
+    { "brick",      "طوبة" },
+    { "ball",       "كرة" },
+    { "book",       "كتاب" },
+    { "camera",     "كاميرا" },
+    { "clock",      "ساعة" },
+    { "tv",         "تلفزيون" },
+    { "lock",       "قفل" },
+    { "rifle",      "بندقية" },
+    { "gun",        "بندقية" },
+    { "tomato",     "طماطم" },
+    { "glue",       "غراء" },
+    { "gear",       "ترس" },
+    { "wheel",      "عجلة" },
+    { "shovel",     "مجرفة" },
+    { "globe",      "كرة أرضية" },
+    { "binoculars", "منظار" },
+    { "mannequin",  "تمثال" },
+    { "dummy",      "تمثال" },
+    { "cake",       "كيك" },
+    { "cup",        "كوب" },
+    { "plate",      "صحن" },
+    { "shoe",       "حذاء" },
+    { "boot",       "حذاء" },
+    { "hat",        "قبعة" },
+}
+
+function M.friendlyItemLabel(rawName)
+    if not rawName or rawName == "" or rawName == "NONE" then return "" end
+    local low = tostring(rawName):lower()
+    for _, pair in ipairs(ITEM_LABELS) do
+        if low:find(pair[1], 1, true) then return pair[2] end
+    end
+    local clean = tostring(rawName):match("([^/.]+)$") or tostring(rawName)
+    clean = clean:gsub("^BP_", ""):gsub("_C$", ""):gsub("_", " ")
+    if #clean > 14 then clean = clean:sub(1, 14) end
+    return clean
+end
 
 local cachedAssets = {}
 local cachedPC = nil
@@ -124,6 +207,30 @@ end
 
 function M.gameplayStatics()
     return M.loadAsset("/Script/Engine.Default__GameplayStatics")
+end
+
+function M.playSound2DSafe(path, vol, pitch)
+    local w = M.getWorld()
+    local gs = M.gameplayStatics()
+    if not w or not gs or not path or path == "" then return false end
+    local snd = M.loadAsset(path)
+    if not isValidObj(snd) then return false end
+    local ok = pcall(function()
+        gs:PlaySound2D(w, snd, vol or 1.0, pitch or 1.0, 0.0, nil, nil)
+    end)
+    return ok == true
+end
+
+function M.playSoundAtLocSafe(path, loc, vol)
+    local w = M.getWorld()
+    local gs = M.gameplayStatics()
+    if not w or not gs or not loc or not path or path == "" then return false end
+    local snd = M.loadAsset(path)
+    if not isValidObj(snd) then return false end
+    local ok = pcall(function()
+        gs:PlaySoundAtLocation(w, snd, loc, { Pitch = 0, Yaw = 0, Roll = 0 }, vol or 1.0, 1.0, 0.0, nil, nil)
+    end)
+    return ok == true
 end
 
 -- Zero-overhead cached PlayerController (strict IsValid so dying worlds during OpenLevel are NEVER touched!)
@@ -231,7 +338,8 @@ function M.camera()
     return nil
 end
 
-function M.localPose(charId, isHost)
+-- Local player pose + accurate forward/right speed + crouch/jump flags + oid/role tag
+function M.localPose(charId, isHost, myOid, isPvpNeighbor)
     local p = M.localPlayer()
     if not p then return nil end
     local okL, loc = pcall(function() return p:K2_GetActorLocation() end)
@@ -258,10 +366,15 @@ function M.localPose(charId, isHost)
             local yr = math.rad(rot.Yaw or 0)
             local fx, fy = math.cos(yr), math.sin(yr)
             local rx, ry = -fy, fx
-            bx = (vel.X or 0) * rx + (vel.Y or 0) * ry
-            by = (vel.X or 0) * fx + (vel.Y or 0) * fy
+            bx = (vel.X or 0) * rx + (vel.Y or 0) * ry -- right speed
+            by = (vel.X or 0) * fx + (vel.Y or 0) * fy -- forward speed
             if math.abs(vel.Z or 0) > 65.0 then jump = true end
         end
+    end)
+
+    pcall(function()
+        if p.bIsCrouched == true then crouch = true end
+        if p.AlphaCrouch and tonumber(p.AlphaCrouch) and p.AlphaCrouch > 0.35 then crouch = true end
     end)
 
     pcall(function()
@@ -269,26 +382,24 @@ function M.localPose(charId, isHost)
         if isValidObj(mesh) then
             local anim = mesh.AnimScriptInstance
             if isValidObj(anim) then
-                local okFR, fr = pcall(function() return anim.ForwardRight end)
-                if okFR and fr and fr.X and fr.Y then
-                    bx = fr.X
-                    by = fr.Y
-                end
                 local okC, cr = pcall(function() return anim.IsCrouch end)
-                if okC and cr ~= nil then crouch = (cr == true or cr == 1) end
+                if okC and (cr == true or cr == 1) then crouch = true end
                 local okJ, jp = pcall(function() return anim.IsJump end)
-                if okJ and jp ~= nil then jump = (jp == true or jp == 1) end
+                if okJ and (jp == true or jp == 1) then jump = true end
             end
         end
     end)
 
+    local effChar = isPvpNeighbor and 3 or (charId or 0)
     local fl = 1
     if crouch then fl = fl + 2 end
     if jump   then fl = fl + 4 end
     if isHost then fl = fl + 8 end
+    if isPvpNeighbor then fl = fl + 16 end
 
     local wname = M.getWorldName():gsub("[^A-Za-z0-9_]", "")
     if #wname > 18 then wname = wname:sub(1, 18) end
+    local oidClean = tostring(myOid or ""):gsub("[^A-Za-z0-9_]", ""):sub(1, 20)
 
     return {
         x    = loc.X or 0,
@@ -301,7 +412,7 @@ function M.localPose(charId, isHost)
         crouch = crouch,
         jump   = jump,
         fl   = fl,
-        vtag = string.format("hn:c%d:m%s", charId or 0, wname),
+        vtag = string.format("hn:c%d:m%s:o%s:r%d", effChar, wname, oidClean, isPvpNeighbor and 1 or 0),
     }
 end
 
@@ -334,28 +445,125 @@ function M.openStage(mapName)
     return true
 end
 
--- Teleport local player safely right beside a friend
-function M.teleportToFriend(peer)
+-- Teleport local player safely to any (x, y, z, yaw)
+function M.teleportLocalTo(x, y, z, yaw)
     local p = M.localPlayer()
-    if not p or not peer then return false end
-    local rad = math.rad(peer.yaw or 0)
-    local tx = (peer.x or 0) - math.cos(rad) * 110.0
-    local ty = (peer.y or 0) - math.sin(rad) * 110.0
-    local tz = (peer.z or 0) + 105.0
+    if not p then return false end
     local ok = pcall(function()
         local hit = {}
-        p:K2_SetActorLocation({ X = tx, Y = ty, Z = tz }, false, hit, true)
+        if yaw then
+            p:K2_SetActorLocationAndRotation({ X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = yaw, Roll = 0.0 }, false, hit, true)
+            local pc = M.getPlayerController()
+            if pc then pc:SetControlRotation({ Pitch = 0.0, Yaw = yaw, Roll = 0.0 }) end
+        else
+            p:K2_SetActorLocation({ X = x, Y = y, Z = z }, false, hit, true)
+        end
     end)
-    return ok
+    return ok == true
 end
 
--- Spawn a SkeletalMeshActor safely in the current world (Chunk-1 safe!)
+-- Teleport local player safely right beside a friend
+function M.teleportToFriend(peer)
+    if not peer then return false end
+    local rad = math.rad(peer.yaw or 0)
+    local tx = (peer.x or 0) - math.cos(rad) * 115.0
+    local ty = (peer.y or 0) - math.sin(rad) * 115.0
+    local tz = (peer.z or 0) + 105.0
+    return M.teleportLocalTo(tx, ty, tz, peer.yaw)
+end
+
+-- Adjust local player movement speed (e.g. slight boost for Player-Neighbor in PvP!)
+function M.setLocalWalkSpeed(maxWalkSpeed)
+    local p = M.localPlayer()
+    if not p then return end
+    pcall(function()
+        local cm = p.CharacterMovement
+        if isValidObj(cm) then
+            cm.MaxWalkSpeed = maxWalkSpeed
+        end
+    end)
+end
+
+-- Real Start-of-Map & Inside-Neighbor-House Spawn Locations for ANY Act!
+local cachedPlayerStart = nil
+local cachedNeighborStart = nil
+
+function M.getPlayerStartLocation()
+    if cachedPlayerStart then return cachedPlayerStart end
+    pcall(function()
+        local starts = FindAllOf("PlayerStart") or {}
+        if #starts > 0 and isValidObj(starts[1]) then
+            local loc = starts[1]:K2_GetActorLocation()
+            local rot = starts[1]:K2_GetActorRotation()
+            if loc then
+                cachedPlayerStart = { x = loc.X, y = loc.Y, z = loc.Z + 15.0, yaw = rot and rot.Yaw or 0.0 }
+            end
+        end
+    end)
+    if cachedPlayerStart then return cachedPlayerStart end
+    -- Verified Act1 fallback
+    return { x = -7303.4, y = 1346.7, z = 205.0, yaw = 0.0 }
+end
+
+function M.getNeighborHouseLocation()
+    if cachedNeighborStart then return cachedNeighborStart end
+    pcall(function()
+        for _, clsName in ipairs({ "BP_NeighborStart_C", "BP_NeighborSpawnPoint_C", "Sosed" }) do
+            local list = FindAllOf(clsName) or {}
+            if #list > 0 and isValidObj(list[1]) then
+                local loc = list[1]:K2_GetActorLocation()
+                local rot = list[1]:K2_GetActorRotation()
+                if loc and loc.Z > -5000 then
+                    cachedNeighborStart = { x = loc.X, y = loc.Y, z = loc.Z + 20.0, yaw = rot and rot.Yaw or 180.0 }
+                    break
+                end
+            end
+        end
+    end)
+    if cachedNeighborStart then return cachedNeighborStart end
+    -- Verified Act1 Neighbor House fallback
+    return { x = -2767.3, y = 2087.3, z = 260.0, yaw = 180.0 }
+end
+
+-- Dramatic Caught Moment in PvP: freeze survivor, face Neighbor, play scary Hello Neighbor jumpscare!
+function M.triggerLocalCaught(neighborLoc)
+    local pc = M.getPlayerController()
+    local p = M.localPlayer()
+    if pc then
+        pcall(function() pc:SetIgnoreMoveInput(true) end)
+        if p and neighborLoc then
+            pcall(function()
+                local ploc = p:K2_GetActorLocation()
+                if ploc then
+                    local yaw = math.deg(math.atan((neighborLoc.y or 0) - ploc.Y, (neighborLoc.x or 0) - ploc.X))
+                    pc:SetControlRotation({ Pitch = 6.0, Yaw = yaw, Roll = 0.0 })
+                end
+            end)
+        end
+    end
+    M.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 1.25, 1.0)
+    M.playSound2DSafe("/Game/Sounds/cutscenes/Act1/screams_child_1_Cue.screams_child_1_Cue", 0.9, 1.0)
+end
+
+function M.releaseLocalCaught(respawnToStart)
+    local pc = M.getPlayerController()
+    if pc then
+        pcall(function() pc:SetIgnoreMoveInput(false) end)
+    end
+    if respawnToStart then
+        local st = M.getPlayerStartLocation()
+        M.teleportLocalTo(st.x, st.y, st.z, st.yaw)
+    end
+end
+
+-- ============================================================================
+-- SPAWN HELPERS (Chunk-1 Safe!)
+-- ============================================================================
 local function spawnSkeletalActor(x, y, z)
     local w = M.getWorld(true)
     local cls = StaticFindObject("/Script/Engine.SkeletalMeshActor")
-    if not isValidObj(w) or not isValidObj(cls) then return nil end
+    if not isStrictValid(w) or not isValidObj(cls) then return nil end
 
-    -- Primary: UWorld:SpawnActor (verified working in both Start AND Act1/2/3!)
     local ok2, a2 = pcall(function()
         return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
     end)
@@ -367,33 +575,69 @@ local function spawnSkeletalActor(x, y, z)
         end)
         return a2
     end
-
-    -- Fallback: GameplayStatics:BeginDeferredActorSpawnFromClass
-    local actor = nil
-    local ok = pcall(function()
-        local gs = M.gameplayStatics()
-        local tf = {
-            Rotation    = { X = 0.0, Y = 0.0, Z = 0.0, W = 1.0 },
-            Translation = { X = x, Y = y, Z = z },
-            Scale3D     = { X = 1.0, Y = 1.0, Z = 1.0 },
-        }
-        actor = gs:BeginDeferredActorSpawnFromClass(w, cls, tf, 1, nil)
-        if isValidObj(actor) then
-            local comp = actor.SkeletalMeshComponent
-            if isValidObj(comp) then
-                pcall(function() comp.Mobility = 2 end)
-            end
-            gs:FinishSpawningActor(actor, tf)
-        end
-    end)
-    if ok and isValidObj(actor) then
-        return actor
-    end
     return nil
 end
 
+local function spawnStaticMeshActor(meshPath, x, y, z)
+    local w = M.getWorld()
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    local mesh = M.loadAsset(meshPath)
+    if not isStrictValid(w) or not isValidObj(cls) or not isValidObj(mesh) then return nil end
+
+    local ok, actor = pcall(function()
+        return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
+    end)
+    if not ok or not isValidObj(actor) then return nil end
+    pcall(function()
+        local comp = actor.StaticMeshComponent
+        if isValidObj(comp) then
+            comp.Mobility = 2 -- Movable
+            comp:SetStaticMesh(mesh)
+            comp:SetCollisionEnabled(0) -- NoCollision so it never blocks anyone!
+            comp:SetSimulatePhysics(false)
+            comp:SetVisibility(true, true)
+        end
+        actor:SetActorEnableCollision(false)
+    end)
+    return actor
+end
+
+-- Extract the clean StaticMesh asset path from any Hello Neighbor FlatActor (key, crowbar, box, etc.)
+local function extractActorMeshPath(actor)
+    if not isValidObj(actor) then return "" end
+    local meshObj = nil
+    pcall(function()
+        if isValidObj(actor.StaticMeshComponent) and isValidObj(actor.StaticMeshComponent.StaticMesh) then
+            meshObj = actor.StaticMeshComponent.StaticMesh
+        end
+    end)
+    if not isValidObj(meshObj) then
+        pcall(function()
+            local smCls = StaticFindObject("/Script/Engine.StaticMeshComponent")
+            if isValidObj(smCls) then
+                local comps = actor:K2_GetComponentsByClass(smCls)
+                if comps then
+                    comps:ForEach(function(_, elem)
+                        if isValidObj(meshObj) then return end
+                        local co = elem:get()
+                        if isValidObj(co) and isValidObj(co.StaticMesh) then
+                            meshObj = co.StaticMesh
+                        end
+                    end)
+                end
+            end
+        end)
+    end
+    if not isValidObj(meshObj) then return "" end
+    local okF, full = pcall(function() return meshObj:GetFullName() end)
+    if not okF or type(full) ~= "string" then return "" end
+    -- "StaticMesh /Game/Objects/Key/key_red.key_red" -> "/Game/Objects/Key/key_red.key_red"
+    local path = full:match("%s+(/Game/[^%s]+)") or full:match("(/Game/[^%s]+)") or ""
+    return path
+end
+
 -- ============================================================================
--- 3D REMOTE PUPPET CLASS
+-- 3D REMOTE PUPPET CLASS (Full Directional Animations + 3D Held Item in Hand!)
 -- ============================================================================
 local Puppet = {}
 Puppet.__index = Puppet
@@ -428,23 +672,27 @@ function M.createPuppet(name, pose, charId)
     end)
 
     local self = setmetatable({
-        name      = name or "Friend",
-        charId    = cid,
-        cfg       = cfg,
-        body      = body,
-        comp      = comp,
-        worldAddr = objAddr(M.getWorld()),
-        destroyed = false,
-        x         = pose.x or 0,
-        y         = pose.y or 0,
-        z         = pose.z or 0,
-        yaw       = pose.yaw or 0,
-        bx        = pose.bx or 0,
-        by        = pose.by or 0,
-        speed     = 0.0,
-        crouch    = pose.crouch or false,
-        jump      = pose.jump or false,
-        animPath  = "",
+        name         = name or "Friend",
+        charId       = cid,
+        cfg          = cfg,
+        body         = body,
+        comp         = comp,
+        worldAddr    = objAddr(M.getWorld()),
+        destroyed    = false,
+        x            = pose.x or 0,
+        y            = pose.y or 0,
+        z            = pose.z or 0,
+        yaw          = pose.yaw or 0,
+        bx           = pose.bx or 0,
+        by           = pose.by or 0,
+        speed        = 0.0,
+        crouch       = pose.crouch or false,
+        jump         = pose.jump or false,
+        animPath     = "",
+        catchUntil   = 0,
+        heldMeshPath = "",
+        heldLabel    = "",
+        heldActor    = nil,
     }, Puppet)
 
     self:update(pose, 1.0)
@@ -465,14 +713,47 @@ function Puppet:headPosition()
     return { X = self.x, Y = self.y, Z = self.z + hz }
 end
 
+function Puppet:playCatchAnim(durSec)
+    self.catchUntil = os.clock() + (durSec or 2.2)
+end
+
+function Puppet:setHeldItem(meshPath, label)
+    meshPath = tostring(meshPath or "")
+    label = tostring(label or "")
+    if meshPath == "NONE" then meshPath = ""; label = "" end
+    if self.heldMeshPath == meshPath then
+        self.heldLabel = label
+        return
+    end
+    self:destroyHeldActor()
+    self.heldMeshPath = meshPath
+    self.heldLabel = label
+    if meshPath ~= "" and self:isAlive() then
+        local a = spawnStaticMeshActor(meshPath, self.x, self.y, self.z + 110.0)
+        if isValidObj(a) then
+            self.heldActor = a
+        end
+    end
+end
+
+function Puppet:destroyHeldActor()
+    if self.heldActor then
+        local w = M.getWorld()
+        if w and self.worldAddr == objAddr(w) and isValidObj(self.heldActor) then
+            pcall(function() self.heldActor:K2_DestroyActor() end)
+        end
+        self.heldActor = nil
+    end
+end
+
 function Puppet:update(to, dt)
     if not self:isAlive() then return end
     dt = math.min(math.max(dt or 0.033, 0.001), 0.25)
-    local k = 1.0 - math.exp(-dt * 15.0)
+    local k = 1.0 - math.exp(-dt * 16.0)
     local dx = (to.x or self.x) - self.x
     local dy = (to.y or self.y) - self.y
     local dz = (to.z or self.z) - self.z
-    local far = (math.abs(dx) > 500.0 or math.abs(dy) > 500.0 or math.abs(dz) > 500.0)
+    local far = (math.abs(dx) > 550.0 or math.abs(dy) > 550.0 or math.abs(dz) > 550.0)
     local alpha = far and 1.0 or k
 
     local oldX, oldY = self.x, self.y
@@ -485,34 +766,76 @@ function Puppet:update(to, dt)
     local dyaw = (((to.yaw or self.yaw) - self.yaw + 180.0) % 360.0) - 180.0
     self.yaw = self.yaw + dyaw * alpha
 
-    if not far and dt > 0.001 then
-        local v = math.sqrt((self.x - oldX)^2 + (self.y - oldY)^2) / dt
-        self.speed = self.speed + (v - self.speed) * (1.0 - math.exp(-dt * 6.0))
-    else
-        self.speed = to.spd or 0
-    end
+    local moveX = (self.x - oldX) / dt
+    local moveY = (self.y - oldY) / dt
+    local moveSpd = far and (to.spd or 0) or math.sqrt(moveX * moveX + moveY * moveY)
+    self.speed = self.speed + (math.max(moveSpd, to.spd or 0) - self.speed) * (1.0 - math.exp(-dt * 10.0))
 
     self.crouch = to.crouch or false
     self.jump   = to.jump or false
 
-    -- Pick best Hello Neighbor animation for current state
+    -- Compute directional forward/right speed for realistic directional animations!
+    local fwd = self.by
+    local rgt = self.bx
+    if math.abs(fwd) < 5 and math.abs(rgt) < 5 and moveSpd > 25 and not far then
+        local yr = math.rad(self.yaw)
+        local fx, fy = math.cos(yr), math.sin(yr)
+        local rx, ry = -fy, fx
+        fwd = moveX * fx + moveY * fy
+        rgt = moveX * rx + moveY * ry
+    end
+
+    -- Pick exact directional Hello Neighbor AnimSequence!
     local wantAnim
+    local playRate = 1.0
+    local sp = self.speed
+
     if self.cfg.sosed then
-        local sp = math.max(self.speed, to.spd or 0)
-        if sp < 35.0 then
-            wantAnim = self.cfg.anims.idle
-        elseif sp < 260.0 then
-            wantAnim = self.cfg.anims.walk
+        if os.clock() < self.catchUntil then
+            wantAnim = SOSED_ANIMS.catch
+        elseif sp < 28.0 then
+            wantAnim = SOSED_ANIMS.idle
+        elseif sp < 275.0 then
+            wantAnim = SOSED_ANIMS.walk
+            playRate = math.max(0.75, math.min(1.45, sp / 170.0))
         else
-            wantAnim = self.cfg.anims.run
+            wantAnim = SOSED_ANIMS.run
+            playRate = math.max(0.85, math.min(1.50, sp / 380.0))
         end
     else
         if self.jump then
-            wantAnim = "/Game/Player/hands/player_body_Anim_rig_jump_cycle.player_body_Anim_rig_jump_cycle"
+            wantAnim = PLAYER_ANIMS.jump
         elseif self.crouch then
-            wantAnim = "/Game/Player/CrouchBlendSpace.CrouchBlendSpace"
+            if sp < 24.0 then
+                wantAnim = PLAYER_ANIMS.crouch_idle
+            elseif math.abs(rgt) > math.abs(fwd) * 1.25 then
+                wantAnim = (rgt >= 0) and PLAYER_ANIMS.crouch_r or PLAYER_ANIMS.crouch_l
+            elseif fwd < -20.0 then
+                wantAnim = PLAYER_ANIMS.crouch_b
+            else
+                wantAnim = PLAYER_ANIMS.crouch_f
+            end
+            playRate = math.max(0.80, math.min(1.35, sp / 150.0))
+        elseif sp < 28.0 then
+            wantAnim = PLAYER_ANIMS.idle
+        elseif sp < 275.0 then
+            if math.abs(rgt) > math.abs(fwd) * 1.25 then
+                wantAnim = (rgt >= 0) and PLAYER_ANIMS.walk_r or PLAYER_ANIMS.walk_l
+            elseif fwd < -25.0 then
+                wantAnim = PLAYER_ANIMS.walk_b
+            else
+                wantAnim = PLAYER_ANIMS.walk_f
+            end
+            playRate = math.max(0.75, math.min(1.40, sp / 185.0))
         else
-            wantAnim = "/Game/Player/MovementBlendSpace.MovementBlendSpace"
+            if math.abs(rgt) > math.abs(fwd) * 1.25 then
+                wantAnim = (rgt >= 0) and PLAYER_ANIMS.run_r or PLAYER_ANIMS.run_l
+            elseif fwd < -35.0 then
+                wantAnim = PLAYER_ANIMS.run_b
+            else
+                wantAnim = PLAYER_ANIMS.run_f
+            end
+            playRate = math.max(0.85, math.min(1.45, sp / 380.0))
         end
     end
 
@@ -525,17 +848,9 @@ function Puppet:update(to, dt)
             end)
         end
     end
+    pcall(function() self.comp:SetPlayRate(playRate) end)
 
-    if not self.cfg.sosed and not self.jump then
-        pcall(function()
-            local inst = self.comp.AnimScriptInstance
-            if isValidObj(inst) then
-                inst:SetBlendSpaceInput({ X = self.bx, Y = self.by, Z = 0.0 })
-            end
-        end)
-    end
-
-    -- Place actor smoothly (character meshes face -90 deg off actor yaw in Hello Neighbor)
+    -- Place puppet smoothly (character meshes face -90 deg off actor yaw in Hello Neighbor)
     pcall(function()
         local hit = {}
         self.body:K2_SetActorLocationAndRotation(
@@ -544,10 +859,36 @@ function Puppet:update(to, dt)
             false, hit, true
         )
     end)
+
+    -- Sync 3D Held Item right into the friend's right hand bone (ORG-hand_R)!
+    if self.heldActor and isValidObj(self.heldActor) then
+        local hx, hy, hz = nil, nil, nil
+        pcall(function()
+            local sl = self.comp:GetSocketLocation(FName("ORG-hand_R"))
+            if sl and (math.abs(sl.X) > 1 or math.abs(sl.Y) > 1 or math.abs(sl.Z) > 1) then
+                hx, hy, hz = sl.X, sl.Y, sl.Z
+            end
+        end)
+        if not hx then
+            local yr = math.rad(self.yaw)
+            hx = self.x + math.cos(yr) * 42.0 - math.sin(yr) * 18.0
+            hy = self.y + math.sin(yr) * 42.0 + math.cos(yr) * 18.0
+            hz = self.z + (self.crouch and 75.0 or 112.0)
+        end
+        pcall(function()
+            local hit = {}
+            self.heldActor:K2_SetActorLocationAndRotation(
+                { X = hx, Y = hy, Z = hz },
+                { Pitch = 0.0, Yaw = self.yaw, Roll = 0.0 },
+                false, hit, true
+            )
+        end)
+    end
 end
 
 function Puppet:destroy()
     self.destroyed = true
+    self:destroyHeldActor()
     if self.body then
         local w = M.getWorld()
         if w and self.worldAddr == objAddr(w) and isValidObj(self.body) then
@@ -559,33 +900,72 @@ function Puppet:destroy()
 end
 
 -- ============================================================================
--- WORLD SYNC: NEIGHBOR AI (HOST -> GUESTS) & NEARBY DOORS (100% CACHED, ZERO LAG!)
+-- FULL WORLD SYNC ENGINE (100% CACHED, ZERO PER-FRAME FindAllOf!)
+-- Syncs: Neighbor AI (Co-op) / Neighbor AI Hide (PvP), Doors (native DoorState),
+-- Windows (Glass Break + Boards), Tumblers (Switches/Fans), Locks (Padlocks),
+-- Cutscenes (LevelSequenceActor), Local Held Item + Thrown World Items!
 -- ============================================================================
-local lastNeighborSend = 0
-local lastSosedScan = -10.0
-local cachedSosed = nil
-local lastDoorScan = 0
-local doorsIndexed = false
-local doorCache = {} -- actorName -> { obj, lastYaw, quietUntil }
-local neighborTarget = nil -- { x, y, z, yaw, t }
+local worldIndexed    = false
+local cachedSosed     = nil
+local lastSosedScan   = -10.0
+local sosedTarget     = nil -- { x, y, z, yaw, spd, st, t }
+local sosedAnimPath   = ""
+local sosedAiStopped  = false
+local sosedPvpHidden  = false
+local lastSosedSend   = 0
+
+local doorCache       = {} -- fname -> { obj, state, blk, quietUntil }
+local windowCache     = {} -- fname -> { obj, crashed, boarded, quietUntil }
+local tumblerCache    = {} -- fname -> { obj, state, quietUntil }
+local lockCache       = {} -- fname -> { obj, opened, quietUntil }
+local seqCache        = {} -- fname -> { obj, sp, playing, quietUntil }
+local flatCache       = nil -- lazy indexed on first OBJ sync
+
+local lastDoorPoll    = 0
+local lastWorldPoll   = 0
+local lastHeldPoll    = 0
+local lastHeldKey     = "" -- "meshPath|actorName"
+local lastHeldActor   = nil
+local lastHeldName    = ""
+local trackedThrown   = {} -- { actor, name, untilT, lastSent }
 
 function M.resetWorldSync()
-    doorCache = {}
-    doorsIndexed = false
-    cachedSosed = nil
-    lastSosedScan = -10.0
-    neighborTarget = nil
+    worldIndexed   = false
+    cachedSosed    = nil
+    lastSosedScan  = -10.0
+    sosedTarget    = nil
+    sosedAnimPath  = ""
+    sosedAiStopped = false
+    sosedPvpHidden = false
+    doorCache      = {}
+    windowCache    = {}
+    tumblerCache   = {}
+    lockCache      = {}
+    seqCache       = {}
+    flatCache      = nil
+    cachedPlayerStart = nil
+    cachedNeighborStart = nil
+    lastHeldKey    = ""
+    lastHeldActor  = nil
+    lastHeldName   = ""
+    trackedThrown  = {}
     M.invalidateCache()
+end
+
+local function cleanKey(s)
+    return tostring(s or ""):gsub("[:|;,%^%s]", "")
 end
 
 local function getCachedSosed()
     if isValidObj(cachedSosed) then return cachedSosed end
     local now = os.clock()
-    if now - lastSosedScan < 3.0 then return nil end
+    if now - lastSosedScan < 2.2 then return nil end
     lastSosedScan = now
     cachedSosed = nil
+    sosedAiStopped = false
+    sosedPvpHidden = false
     pcall(function()
-        local soseds = FindAllOf("BP_Sosed_C")
+        local soseds = FindAllOf("Sosed") or FindAllOf("BP_Sosed_C")
         if soseds and #soseds > 0 and isValidObj(soseds[1]) then
             cachedSosed = soseds[1]
         end
@@ -593,107 +973,656 @@ local function getCachedSosed()
     return cachedSosed
 end
 
-function M.onNeighborSync(x, y, z, yaw)
-    neighborTarget = { x = x, y = y, z = z, yaw = yaw, t = os.clock() }
+local function stopLocalSosedAI(s)
+    if not isValidObj(s) then return end
+    pcall(function()
+        local ctrl = s:GetController()
+        if isValidObj(ctrl) then
+            pcall(function() ctrl:StopMovement() end)
+            pcall(function()
+                if isValidObj(ctrl.BrainComponent) then
+                    ctrl.BrainComponent:StopLogic("BODKA_SYNC")
+                end
+            end)
+        end
+        pcall(function()
+            if isValidObj(s.ScannerComponent) then
+                s.ScannerComponent:SetActive(false, false)
+            end
+        end)
+    end)
+    sosedAiStopped = true
 end
 
-function M.onDoorSync(nameKey, yaw)
-    local entry = doorCache[nameKey]
-    if not entry or not isValidObj(entry.obj) then return end
+-- In PvP Mode (Player vs Neighbor): completely freeze & hide AI Neighbor so REAL Player replaces him!
+function M.enforcePvpAiNeighborHidden(isPvpMode)
+    local s = getCachedSosed()
+    if not isValidObj(s) then return end
+    if isPvpMode then
+        if not sosedPvpHidden then
+            stopLocalSosedAI(s)
+            pcall(function() s:SetFreeze(true) end)
+            pcall(function() s:SetActorHiddenInGame(true) end)
+            pcall(function() s:SetActorEnableCollision(false) end)
+            pcall(function()
+                local hit = {}
+                s:K2_SetActorLocation({ X = 0.0, Y = 0.0, Z = -45000.0 }, false, hit, true)
+            end)
+            sosedPvpHidden = true
+            ipc.log("PvP Mode: AI Neighbor frozen & hidden — Real Player is now THE NEIGHBOR!")
+        else
+            -- Keep parked safely underground
+            pcall(function()
+                local loc = s:K2_GetActorLocation()
+                if loc and loc.Z > -10000.0 then
+                    stopLocalSosedAI(s)
+                    s:SetFreeze(true)
+                    s:SetActorHiddenInGame(true)
+                    s:SetActorEnableCollision(false)
+                    local hit = {}
+                    s:K2_SetActorLocation({ X = 0.0, Y = 0.0, Z = -45000.0 }, false, hit, true)
+                end
+            end)
+        end
+    end
+end
+
+local function indexWorldObjectsOnce()
+    if worldIndexed then return end
+    worldIndexed = true
+
+    -- 1. Doors (real DoorState!)
     pcall(function()
-        local rot = entry.obj:K2_GetActorRotation()
-        entry.obj:K2_SetActorRotation({ Pitch = rot.Pitch or 0, Yaw = yaw, Roll = rot.Roll or 0 }, true)
-        entry.lastYaw = yaw
-        entry.quietUntil = os.clock() + 1.2
+        for _, d in ipairs(FindAllOf("Door") or {}) do
+            if isValidObj(d) then
+                local k = cleanKey(d:GetFName():ToString())
+                local okS, st = pcall(function() return d:GetDoorState() end)
+                local okB, blk = pcall(function() return d:IsBlock() end)
+                if k ~= "" then
+                    doorCache[k] = {
+                        obj = d,
+                        state = (okS and tonumber(st)) or 2,
+                        blk = (okB and blk == true) and 1 or 0,
+                        quietUntil = 0,
+                    }
+                end
+            end
+        end
+    end)
+
+    -- 2. Windows (glass break + boards)
+    pcall(function()
+        for _, w in ipairs(FindAllOf("Window") or {}) do
+            if isValidObj(w) then
+                local k = cleanKey(w:GetFName():ToString())
+                local cr, br = 0, 0
+                pcall(function() cr = (w.bCrashed1 == true) and 1 or 0 end)
+                pcall(function() br = (w.m_bBoarded == true) and 1 or 0 end)
+                if k ~= "" then
+                    windowCache[k] = { obj = w, crashed = cr, boarded = br, quietUntil = 0 }
+                end
+            end
+        end
+    end)
+
+    -- 3. Tumblers (switches, breakers, fans)
+    pcall(function()
+        for _, t in ipairs(FindAllOf("Tumbler") or {}) do
+            if isValidObj(t) then
+                local k = cleanKey(t:GetFName():ToString())
+                local okS, st = pcall(function() return t:GetTumblerState() end)
+                if k ~= "" then
+                    tumblerCache[k] = { obj = t, state = (okS and tonumber(st)) or 0, quietUntil = 0 }
+                end
+            end
+        end
+    end)
+
+    -- 4. Locks (Red / Green / Yellow padlocks)
+    pcall(function()
+        for _, lk in ipairs(FindAllOf("Lock") or {}) do
+            if isValidObj(lk) then
+                local k = cleanKey(lk:GetFName():ToString())
+                local okO, op = pcall(function() return lk:IsOpen() end)
+                if k ~= "" then
+                    lockCache[k] = { obj = lk, opened = (okO and op == true) and 1 or 0, quietUntil = 0 }
+                end
+            end
+        end
+    end)
+
+    -- 5. Cutscenes (LevelSequenceActors)
+    pcall(function()
+        for _, lsa in ipairs(FindAllOf("LevelSequenceActor") or {}) do
+            if isValidObj(lsa) then
+                local k = cleanKey(lsa:GetFName():ToString())
+                local sp = nil
+                local pl = 0
+                pcall(function()
+                    sp = lsa.SequencePlayer
+                    if isValidObj(sp) and sp:IsPlaying() then pl = 1 end
+                end)
+                if k ~= "" then
+                    seqCache[k] = { obj = lsa, sp = sp, playing = pl, quietUntil = 0 }
+                end
+            end
+        end
     end)
 end
 
-function M.tickWorldSync(isHost, dt)
-    local now = os.clock()
+local function ensureFlatCache()
+    if flatCache then return flatCache end
+    flatCache = {}
+    pcall(function()
+        for _, fa in ipairs(FindAllOf("FlatActor") or {}) do
+            if isValidObj(fa) then
+                local k = cleanKey(fa:GetFName():ToString())
+                if k ~= "" then flatCache[k] = fa end
+            end
+        end
+    end)
+    return flatCache
+end
 
-    -- 1. Neighbor sync using cached pointer (ZERO FindAllOf per frame!)
-    if isHost then
-        if now - lastNeighborSend >= 0.16 then
-            lastNeighborSend = now
-            local s = getCachedSosed()
-            if s then
+-- Incoming sync handlers
+function M.onNeighborSync(x, y, z, yaw, vx, vy, spd, st)
+    sosedTarget = { x = x, y = y, z = z, yaw = yaw, vx = vx or 0, vy = vy or 0, spd = spd or 0, st = st or 0, t = os.clock() }
+end
+
+function M.getSosedLocation()
+    local s = getCachedSosed()
+    if not isValidObj(s) then return nil end
+    local ok, loc = pcall(function() return s:K2_GetActorLocation() end)
+    if ok and loc then return { x = loc.X, y = loc.Y, z = loc.Z } end
+    return nil
+end
+
+function M.onDoorSync(nameKey, state, blk)
+    indexWorldObjectsOnce()
+    local ent = doorCache[nameKey]
+    if not ent or not isValidObj(ent.obj) then return end
+    ent.quietUntil = os.clock() + 1.4
+    ent.state = state
+    ent.blk = blk or ent.blk
+    pcall(function()
+        ent.obj:SetDoorState(state)
+    end)
+    pcall(function()
+        if blk ~= nil then ent.obj:SetBlock(blk == 1) end
+    end)
+end
+
+function M.onWindowSync(nameKey, crashed, boarded)
+    indexWorldObjectsOnce()
+    local ent = windowCache[nameKey]
+    if not ent or not isValidObj(ent.obj) then return end
+    ent.quietUntil = os.clock() + 1.5
+    local wasCrashed = ent.crashed
+    ent.crashed = crashed
+    ent.boarded = boarded
+    pcall(function()
+        ent.obj.bCrashed1 = (crashed == 1)
+        if crashed == 1 and isValidObj(ent.obj.GlassMesh1) then
+            ent.obj.GlassMesh1:SetVisibility(false, true)
+            ent.obj.GlassMesh1:SetCollisionEnabled(0)
+            if wasCrashed == 0 then
+                local loc = ent.obj:K2_GetActorLocation()
+                M.playSoundAtLocSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", loc, 1.0)
+            end
+        end
+        ent.obj.m_bBoarded = (boarded == 1)
+        if isValidObj(ent.obj.BoardMesh) then
+            ent.obj.BoardMesh:SetVisibility(boarded == 1, true)
+            ent.obj.BoardMesh:SetCollisionEnabled(boarded == 1 and 3 or 0)
+        end
+    end)
+end
+
+function M.onTumblerSync(nameKey, state)
+    indexWorldObjectsOnce()
+    local ent = tumblerCache[nameKey]
+    if not ent or not isValidObj(ent.obj) then return end
+    ent.quietUntil = os.clock() + 1.4
+    ent.state = state
+    pcall(function()
+        ent.obj:SetTumblerState(state)
+    end)
+end
+
+function M.onLockSync(nameKey, opened)
+    indexWorldObjectsOnce()
+    local ent = lockCache[nameKey]
+    if not ent or not isValidObj(ent.obj) then return end
+    if ent.opened == opened then return end
+    ent.quietUntil = os.clock() + 2.0
+    ent.opened = opened
+    if opened == 1 then
+        pcall(function()
+            local loc = ent.obj:K2_GetActorLocation()
+            M.playSoundAtLocSafe("/Game/Sounds/cutscenes/key_open_door_lock_Cue.key_open_door_lock_Cue", loc, 1.0)
+            pcall(function() ent.obj:OnChange() end)
+            pcall(function()
+                if isValidObj(ent.obj.m_pSetEditorDoor) then
+                    ent.obj.m_pSetEditorDoor:SetBlock(false)
+                end
+            end)
+            pcall(function() ent.obj:SetActorHiddenInGame(true) end)
+            pcall(function() ent.obj:SetActorEnableCollision(false) end)
+        end)
+    end
+end
+
+function M.onSequenceSync(nameKey, playing)
+    indexWorldObjectsOnce()
+    local ent = seqCache[nameKey]
+    if not ent or not isValidObj(ent.obj) then return end
+    ent.quietUntil = os.clock() + 2.0
+    ent.playing = playing
+    pcall(function()
+        local sp = ent.obj.SequencePlayer
+        if isValidObj(sp) then
+            if playing == 0 and sp:IsPlaying() then
+                sp:GoToEndAndStop()
+            elseif playing == 1 and (not sp:IsPlaying()) then
+                sp:Play()
+            end
+        end
+    end)
+end
+
+function M.skipAllCutscenes(broadcast)
+    indexWorldObjectsOnce()
+    local skippedAny = false
+    for k, ent in pairs(seqCache) do
+        if isValidObj(ent.obj) then
+            pcall(function()
+                local sp = ent.obj.SequencePlayer
+                if isValidObj(sp) and sp:IsPlaying() then
+                    sp:GoToEndAndStop()
+                    ent.playing = 0
+                    ent.quietUntil = os.clock() + 2.0
+                    skippedAny = true
+                    if broadcast then ipc.sendEvent("SEQ:" .. k .. ":0") end
+                end
+            end)
+        end
+    end
+    return skippedAny
+end
+
+function M.onWorldObjectMove(nameKey, x, y, z, yaw)
+    local fc = ensureFlatCache()
+    local fa = fc[nameKey]
+    if not isValidObj(fa) then return end
+    -- Never yank an object that the local player is currently holding!
+    local myHeld = nil
+    pcall(function()
+        local p = M.localPlayer()
+        if p then myHeld = p:GetHoldingItem() end
+    end)
+    if isValidObj(myHeld) and objAddr(myHeld) == objAddr(fa) then return end
+    pcall(function()
+        fa:SetActorHiddenInGame(false)
+        fa:SetActorEnableCollision(true)
+        local hit = {}
+        fa:K2_SetActorLocationAndRotation(
+            { X = x, Y = y, Z = z },
+            { Pitch = 0.0, Yaw = yaw or 0.0, Roll = 0.0 },
+            false, hit, true
+        )
+    end)
+end
+
+-- When a remote friend picks up a world item, hide the duplicate world copy so it only appears in their 3D hand!
+function M.onWorldObjectPicked(nameKey, picked)
+    local fc = ensureFlatCache()
+    local fa = fc[nameKey]
+    if not isValidObj(fa) then return end
+    local myHeld = nil
+    pcall(function()
+        local p = M.localPlayer()
+        if p then myHeld = p:GetHoldingItem() end
+    end)
+    if isValidObj(myHeld) and objAddr(myHeld) == objAddr(fa) then return end
+    pcall(function()
+        fa:SetActorHiddenInGame(picked == true)
+        fa:SetActorEnableCollision(not (picked == true))
+    end)
+end
+
+-- GIVE CURRENTLY HELD ITEM TO A NEARBY FRIEND (press G!)
+function M.giveHeldItemToFriend(targetOid, targetName, myOid)
+    local p = M.localPlayer()
+    if not p then return false, "ادخل الأكت أولاً!" end
+    local mp, lbl, itemObj, itemFn = M.getLocalHeldInfo()
+    if not isValidObj(itemObj) or itemFn == "" then
+        return false, "امسك غرض بيدك أولاً عشان تعطيه لخويك!"
+    end
+
+    -- Remove from local player's inventory cleanly & hide locally until friend drops it
+    pcall(function()
+        local inv = p:GetInventory()
+        if isValidObj(inv) then
+            inv:RemoveObject(itemObj)
+        end
+    end)
+    pcall(function()
+        itemObj:SetActorHiddenInGame(true)
+        itemObj:SetActorEnableCollision(false)
+    end)
+
+    lastHeldKey = ""
+    lastHeldActor = nil
+    lastHeldName = ""
+    ipc.sendEvent("GIVE:" .. cleanKey(targetOid) .. "^" .. itemFn .. "^" .. mp .. "^" .. lbl)
+    ipc.sendEvent("HLD:" .. cleanKey(myOid or "") .. "^NONE^")
+    M.playSound2DSafe("/Game/Sounds/cutscenes/key_open_door_lock_Cue.key_open_door_lock_Cue", 0.65, 1.3)
+    return true, lbl ~= "" and lbl or itemFn
+end
+
+-- RECEIVE AN ITEM GIFTED BY A FRIEND directly into your inventory (or gently at your feet if full!)
+function M.receiveGiftedItem(actorName, meshPath, label)
+    local p = M.localPlayer()
+    if not p then return false end
+    local fc = ensureFlatCache()
+    local fa = fc[actorName]
+    -- Fallback: find an actor with matching StaticMesh if FName differed
+    if not isValidObj(fa) and meshPath and meshPath ~= "" then
+        for _, cand in pairs(fc) do
+            if isValidObj(cand) and extractActorMeshPath(cand) == meshPath then
+                fa = cand
+                break
+            end
+        end
+    end
+    if not isValidObj(fa) then return false end
+
+    local putOk = false
+    pcall(function()
+        fa:SetActorHiddenInGame(false)
+        fa:SetActorEnableCollision(true)
+        local ploc = p:K2_GetActorLocation()
+        local prot = p:K2_GetActorRotation()
+        if ploc then
+            local yr = math.rad(prot and prot.Yaw or 0)
+            local hit = {}
+            fa:K2_SetActorLocation(
+                { X = ploc.X + math.cos(yr) * 90.0, Y = ploc.Y + math.sin(yr) * 90.0, Z = ploc.Z + 15.0 },
+                false, hit, true
+            )
+        end
+        local inv = p:GetInventory()
+        if isValidObj(inv) then
+            inv:PutActor(fa)
+            putOk = true
+        end
+    end)
+    M.playSound2DSafe("/Game/Sounds/cutscenes/key_open_door_lock_Cue.key_open_door_lock_Cue", 0.85, 1.2)
+    return putOk or true
+end
+
+-- Get current local held item (meshPath + label + actor) and broadcast changes + thrown item landings!
+function M.getLocalHeldInfo()
+    local p = M.localPlayer()
+    if not p then return "", "", nil, "" end
+    local item = nil
+    pcall(function() item = p:GetHoldingItem() end)
+    if not isValidObj(item) then
+        pcall(function()
+            local inv = p:GetInventory()
+            if isValidObj(inv) then item = inv:GetCurrentObject() end
+        end)
+    end
+    if not isValidObj(item) then return "", "", nil, "" end
+    local mp = extractActorMeshPath(item)
+    local fn = ""
+    pcall(function() fn = cleanKey(item:GetFName():ToString()) end)
+    local lbl = M.friendlyItemLabel(mp ~= "" and mp or fn)
+    return mp, lbl, item, fn
+end
+
+function M.forceResendHeld(myOid)
+    local mp, lbl = M.getLocalHeldInfo()
+    if mp ~= "" then
+        ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^" .. mp .. "^" .. lbl)
+    else
+        ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^NONE^")
+    end
+end
+
+-- Main cached World Sync Tick (runs ONLY when at least 1 friend is in the same Act!)
+-- Includes 20Hz ultra-fast Neighbor sync + Smart 2-Player Co-op AI Targeting!
+local lastAiRetarget = 0
+local lastAiCatchAt  = 0
+
+function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap)
+    local now = os.clock()
+    indexWorldObjectsOnce()
+
+    -- 1. NEIGHBOR AI SYNC (Co-op 20Hz + Smart 2-Player AI!) OR AI HIDE (PvP!)
+    if isPvpMode then
+        M.enforcePvpAiNeighborHidden(true)
+    else
+        local s = getCachedSosed()
+        if isValidObj(s) then
+            if isWorldAuthority then
+                -- Smart 2-Player Co-op Neighbor Awareness:
+                -- Let AI Neighbor detect, chase & catch REMOTE friends inside/near the house too!
+                if peersInSameMap and #peersInSameMap > 0 and (now - lastAiRetarget >= 0.30) then
+                    lastAiRetarget = now
+                    pcall(function()
+                        local sloc = s:K2_GetActorLocation()
+                        local ploc = M.localPlayer() and M.localPlayer():K2_GetActorLocation() or nil
+                        if sloc then
+                            local myDist = ploc and math.sqrt((ploc.X - sloc.X)^2 + (ploc.Y - sloc.Y)^2 + (ploc.Z - sloc.Z)^2) or 99999
+                            local bestPeer, bestDist = nil, 99999
+                            for _, pr in ipairs(peersInSameMap) do
+                                local dx = (pr.x or 0) - sloc.X
+                                local dy = (pr.y or 0) - sloc.Y
+                                local dz = ((pr.z or 0) + 90.0) - sloc.Z
+                                local d3 = math.sqrt(dx*dx + dy*dy + dz*dz)
+                                if d3 < bestDist then bestDist = d3; bestPeer = pr end
+                            end
+                            -- If a remote friend is within 12.5m of Neighbor AND closer than Authority (or inside Neighbor house area x > -4600):
+                            if bestPeer and bestDist < 1250.0 and (bestDist + 140.0 < myDist or (bestPeer.x or -9999) > -4600.0) then
+                                local ctrl = s:GetController()
+                                if isValidObj(ctrl) then
+                                    local targetPt = { X = bestPeer.x, Y = bestPeer.y, Z = (bestPeer.z or 0) + 85.0 }
+                                    pcall(function() ctrl:K2_SetFocalPoint(targetPt) end)
+                                    pcall(function() ctrl:MoveToLocation(targetPt, 40.0, true, true, false, true, nil, true) end)
+                                    pcall(function()
+                                        if isValidObj(s.CharacterMovement) then
+                                            s.CharacterMovement.MaxWalkSpeed = (bestDist < 900.0) and 495.0 or 360.0
+                                        end
+                                    end)
+                                end
+                                -- If Authority's AI Neighbor physically reaches the remote friend -> REAL CATCH!
+                                local dz2 = math.abs(((bestPeer.z or 0) + 85.0) - sloc.Z)
+                                if bestDist <= 165.0 and dz2 <= 135.0 and (now - lastAiCatchAt) >= 6.0 then
+                                    lastAiCatchAt = now
+                                    ipc.sendEvent("AICATCH:" .. cleanKey(bestPeer.oid or bestPeer.id) .. ":" .. cleanKey(bestPeer.name))
+                                end
+                            end
+                        end
+                    end)
+                end
+
+                -- Authority broadcasts live AI Neighbor at 20 Hz (50ms!) with velocity for ZERO-lag guest sync!
+                if now - lastSosedSend >= 0.05 then
+                    lastSosedSend = now
+                    pcall(function()
+                        local loc = s:K2_GetActorLocation()
+                        local rot = s:K2_GetActorRotation()
+                        local vel = s:GetVelocity()
+                        local vx, vy = vel and (vel.X or 0) or 0, vel and (vel.Y or 0) or 0
+                        local spd = math.sqrt(vx*vx + vy*vy)
+                        local st = 0
+                        pcall(function() st = tonumber(s:GetState()) or 0 end)
+                        if loc and rot then
+                            ipc.sendEvent(string.format("NGH:%.1f:%.1f:%.1f:%.1f:%.0f:%.0f:%.0f:%d",
+                                loc.X, loc.Y, loc.Z, rot.Yaw, vx, vy, spd, st))
+                        end
+                    end)
+                end
+            elseif sosedTarget and (now - sosedTarget.t) < 2.5 then
+                -- Guest stops local AI from fighting Authority & smoothly extrapolates + interpolates the real BP_Sosed_C!
+                if not sosedAiStopped then stopLocalSosedAI(s) end
                 pcall(function()
                     local loc = s:K2_GetActorLocation()
                     local rot = s:K2_GetActorRotation()
                     if loc and rot then
-                        ipc.sendEvent(string.format("NGH:%.1f:%.1f:%.1f:%.1f", loc.X, loc.Y, loc.Z, rot.Yaw))
-                    end
-                end)
-            end
-        end
-    elseif neighborTarget and (now - neighborTarget.t) < 2.0 then
-        local s = getCachedSosed()
-        if s then
-            pcall(function()
-                local loc = s:K2_GetActorLocation()
-                local rot = s:K2_GetActorRotation()
-                if loc and rot then
-                    local k = 1.0 - math.exp(-(dt or 0.033) * 10.0)
-                    local dist = math.sqrt((neighborTarget.x - loc.X)^2 + (neighborTarget.y - loc.Y)^2)
-                    if dist > 45.0 then
-                        local a = (dist > 600.0) and 1.0 or k
-                        local nx = loc.X + (neighborTarget.x - loc.X) * a
-                        local ny = loc.Y + (neighborTarget.y - loc.Y) * a
-                        local nz = loc.Z + (neighborTarget.z - loc.Z) * a
-                        local dy = (((neighborTarget.yaw - rot.Yaw + 180.0) % 360.0) - 180.0)
+                        local age = math.min(math.max(now - sosedTarget.t, 0.0), 0.14)
+                        local tx = sosedTarget.x + (sosedTarget.vx or 0) * age
+                        local ty = sosedTarget.y + (sosedTarget.vy or 0) * age
+                        local tz = sosedTarget.z
+                        local k = 1.0 - math.exp(-(dt or 0.033) * 20.0)
+                        local dist = math.sqrt((tx - loc.X)^2 + (ty - loc.Y)^2 + (tz - loc.Z)^2)
+                        local a = (dist > 450.0) and 1.0 or k
+                        local nx = loc.X + (tx - loc.X) * a
+                        local ny = loc.Y + (ty - loc.Y) * a
+                        local nz = loc.Z + (tz - loc.Z) * a
+                        local dy = (((sosedTarget.yaw - rot.Yaw + 180.0) % 360.0) - 180.0)
                         local hit = {}
                         s:K2_SetActorLocationAndRotation(
                             { X = nx, Y = ny, Z = nz },
                             { Pitch = 0.0, Yaw = rot.Yaw + dy * a, Roll = 0.0 },
                             false, hit, true
                         )
+                        -- Drive real Neighbor walk/run/idle animation on Guest!
+                        local mesh = s.Mesh
+                        if isValidObj(mesh) then
+                            local sp = sosedTarget.spd or 0
+                            local wantA = (sp < 28.0) and SOSED_ANIMS.idle or ((sp < 275.0) and SOSED_ANIMS.walk or SOSED_ANIMS.run)
+                            if wantA ~= sosedAnimPath then
+                                sosedAnimPath = wantA
+                                local asset = M.loadAsset(wantA)
+                                if asset then pcall(function() mesh:PlayAnimation(asset, true) end) end
+                            end
+                            local rate = (sp < 28.0) and 1.0 or ((sp < 275.0) and math.max(0.8, math.min(1.4, sp / 170.0)) or math.max(0.9, math.min(1.5, sp / 380.0)))
+                            pcall(function() mesh:SetPlayRate(rate) end)
+                        end
                     end
-                end
-            end)
+                end)
+            end
         end
     end
 
-    -- 2. Nearby door sync: index Door actors ONCE per map, then poll cached doors every 0.6s!
-    if now - lastDoorScan >= 0.60 then
-        lastDoorScan = now
-        local lp = M.localPlayer()
-        if not lp then return end
-        local okP, ploc = pcall(function() return lp:K2_GetActorLocation() end)
-        if not okP or not ploc then return end
-
-        if not doorsIndexed then
-            doorsIndexed = true
-            pcall(function()
-                local doors = FindAllOf("Door")
-                if not doors then return end
-                for _, d in ipairs(doors) do
-                    if isValidObj(d) then
-                        local okN, fname = pcall(function() return d:GetFName():ToString() end)
-                        local okR, drot = pcall(function() return d:K2_GetActorRotation() end)
-                        if okN and okR and fname and drot then
-                            doorCache[fname:gsub("[:|;,]", "")] = { obj = d, lastYaw = drot.Yaw or 0, quietUntil = 0 }
-                        end
-                    end
-                end
-            end)
-            return
+    -- 2. HELD ITEM + PICKUP HIDE + THROWN/DROPPED OBJECT SYNC (every 0.14s — O(1)!)
+    if now - lastHeldPoll >= 0.14 then
+        lastHeldPoll = now
+        local mp, lbl, itemObj, itemFn = M.getLocalHeldInfo()
+        local curKey = mp .. "|" .. itemFn
+        if curKey ~= lastHeldKey then
+            -- If we just dropped/threw an item, track its flight/landing for 2.5s and sync to friends!
+            if isValidObj(lastHeldActor) and lastHeldName ~= "" and (not isValidObj(itemObj) or objAddr(itemObj) ~= objAddr(lastHeldActor)) then
+                trackedThrown[#trackedThrown + 1] = {
+                    actor = lastHeldActor,
+                    name = lastHeldName,
+                    untilT = now + 2.6,
+                    lastSent = 0,
+                }
+                ipc.sendEvent("PICK:" .. lastHeldName .. ":0")
+            end
+            lastHeldKey = curKey
+            lastHeldActor = itemObj
+            lastHeldName = itemFn
+            if mp ~= "" then
+                ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^" .. mp .. "^" .. lbl)
+                if itemFn ~= "" then ipc.sendEvent("PICK:" .. itemFn .. ":1") end
+            else
+                ipc.sendEvent("HLD:" .. cleanKey(myOid) .. "^NONE^")
+            end
         end
 
-        for key, ent in pairs(doorCache) do
+        -- Sync recently thrown/dropped objects' world coordinates
+        local kept = {}
+        for _, tr in ipairs(trackedThrown) do
+            if now < tr.untilT and isValidObj(tr.actor) then
+                kept[#kept + 1] = tr
+                if now - tr.lastSent >= 0.22 then
+                    tr.lastSent = now
+                    pcall(function()
+                        local l = tr.actor:K2_GetActorLocation()
+                        local r = tr.actor:K2_GetActorRotation()
+                        if l then
+                            ipc.sendEvent(string.format("OBJ:%s:%.1f:%.1f:%.1f:%.1f", tr.name, l.X, l.Y, l.Z, r and r.Yaw or 0))
+                        end
+                    end)
+                end
+            end
+        end
+        trackedThrown = kept
+    end
+
+    -- 3. DOORS SYNC (14 doors — native DoorState every 0.25s!)
+    if now - lastDoorPoll >= 0.25 then
+        lastDoorPoll = now
+        for k, ent in pairs(doorCache) do
             if isValidObj(ent.obj) and now > ent.quietUntil then
                 pcall(function()
-                    local dloc = ent.obj:K2_GetActorLocation()
-                    if dloc then
-                        local distSq = (dloc.X - ploc.X)^2 + (dloc.Y - ploc.Y)^2 + (dloc.Z - ploc.Z)^2
-                        if distSq < (450.0 * 450.0) then
-                            local drot = ent.obj:K2_GetActorRotation()
-                            if drot then
-                                local diff = math.abs((((drot.Yaw or 0) - ent.lastYaw + 180.0) % 360.0) - 180.0)
-                                if diff > 14.0 then
-                                    ent.lastYaw = drot.Yaw or 0
-                                    ipc.sendEvent(string.format("DOOR:%s:%.1f", key, ent.lastYaw))
-                                end
-                            end
+                    local st = tonumber(ent.obj:GetDoorState()) or ent.state
+                    local blk = (ent.obj:IsBlock() == true) and 1 or 0
+                    if st ~= ent.state or blk ~= ent.blk then
+                        ent.state = st
+                        ent.blk = blk
+                        ipc.sendEvent(string.format("DR:%s:%d:%d", k, st, blk))
+                    end
+                end)
+            end
+        end
+    end
+
+    -- 4. WINDOWS + TUMBLERS + LOCKS + CUTSCENES SYNC (every 0.40s!)
+    if now - lastWorldPoll >= 0.40 then
+        lastWorldPoll = now
+
+        for k, ent in pairs(windowCache) do
+            if isValidObj(ent.obj) and now > ent.quietUntil then
+                pcall(function()
+                    local cr = (ent.obj.bCrashed1 == true) and 1 or 0
+                    local br = (ent.obj.m_bBoarded == true) and 1 or 0
+                    if cr ~= ent.crashed or br ~= ent.boarded then
+                        ent.crashed = cr
+                        ent.boarded = br
+                        ipc.sendEvent(string.format("WN:%s:%d:%d", k, cr, br))
+                    end
+                end)
+            end
+        end
+
+        for k, ent in pairs(tumblerCache) do
+            if isValidObj(ent.obj) and now > ent.quietUntil then
+                pcall(function()
+                    local st = tonumber(ent.obj:GetTumblerState()) or ent.state
+                    if st ~= ent.state then
+                        ent.state = st
+                        ipc.sendEvent(string.format("TM:%s:%d", k, st))
+                    end
+                end)
+            end
+        end
+
+        for k, ent in pairs(lockCache) do
+            if isValidObj(ent.obj) and now > ent.quietUntil then
+                pcall(function()
+                    local op = (ent.obj:IsOpen() == true) and 1 or 0
+                    if op ~= ent.opened then
+                        ent.opened = op
+                        ipc.sendEvent(string.format("LK:%s:%d", k, op))
+                    end
+                end)
+            end
+        end
+
+        for k, ent in pairs(seqCache) do
+            if isValidObj(ent.obj) and now > ent.quietUntil then
+                pcall(function()
+                    local sp = ent.obj.SequencePlayer
+                    if isValidObj(sp) then
+                        local pl = sp:IsPlaying() and 1 or 0
+                        if pl ~= ent.playing then
+                            ent.playing = pl
+                            ipc.sendEvent(string.format("SEQ:%s:%d", k, pl))
                         end
                     end
                 end)

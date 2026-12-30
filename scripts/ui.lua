@@ -723,7 +723,8 @@ local function ensureMenuOverlay()
 end
 
 -- Build the current Online screen in 100% responsive, zero-overlap Hello Neighbor painterly style!
-local function rebuildScreen(netState, prof)
+local function rebuildScreen(netState, prof, gs)
+    gs = gs or {}
     local ov = ensureMenuOverlay()
     if not ov then
         diagStats.buildFail = diagStats.buildFail + 1
@@ -908,86 +909,114 @@ local function rebuildScreen(netState, prof)
         local coloVal = (netState and netState.colo or "EDGE")
         local peers = (netState and netState.peers) or {}
         local stg = puppet.STAGES[selectedStageIdx] or puppet.STAGES[1]
+        local isPvp = (gs.mode == "PVP")
+        local nghName = (gs.neighborName and gs.neighborName ~= "") and gs.neighborName or (prof.name ~= "" and prof.name or "أنت")
+        local inAct = (gs.inAct == true)
 
-        local totalRows = (#peers > 0) and 8 or 7
-        local fy = math.floor(70 * u)
-        local y0 = fy + math.floor(168 * u)
-        local frameH = (y0 - fy) + totalRows * rowGap + math.floor(42 * u)
-        drawFrame(fy, frameH, isHost and "لوبي المضيف  (HOST LOBBY)" or "لوبي الأونلاين  (LOBBY)")
+        local lobbyRowH = math.floor(42 * u)
+        local lobbyGap  = math.floor(48 * u)
+        local function addLobbyRow(y, labelStr, act, arg, enabled)
+            local en = (enabled ~= false)
+            local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y, panelW - math.floor(68 * u), lobbyRowH, labelStr, math.floor(18 * u), en)
+            if btn then
+                buttons[#buttons + 1] = { btn = btn, tb = tb, bgImg = bgImg, label = labelStr, act = act, arg = arg, enabled = en, wasPressed = false }
+            end
+        end
 
-        local codeLine = makeText(tree, "كود الغرفة:  " .. invCode, math.floor(28 * u), GOLD)
-        if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
+        local totalRows = isPvp and (inAct and 10 or 9) or (inAct and 9 or 8)
+        local fy = math.floor(52 * u)
+        local y0 = fy + math.floor(156 * u)
+        local frameH = (y0 - fy) + totalRows * lobbyGap + math.floor(42 * u)
+        drawFrame(fy, frameH, isPvp and "لوبي لاعب ضد الجار  (PvP 🔥)" or (isHost and "لوبي المضيف  (HOST)" or "لوبي الأونلاين  (LOBBY)"))
+
+        local codeLine = makeText(tree, "كود الغرفة:  " .. invCode, math.floor(26 * u), GOLD)
+        if codeLine then addToCanvas(canvas, codeLine, leftX + math.floor(38 * u), fy + math.floor(62 * u)) end
 
         local statusLine, statusColor
         if st == "CONNECTING" then
             statusLine, statusColor = "جاري الاتصال بسحابة BODKA Edge...", CYAN
         elseif st == "IN" then
-            statusLine = string.format("متصل ✓  |  بنق %dms  |  سيرفر %s", pingVal, coloVal)
-            statusColor = GREEN
+            local authTag = gs.isAuthority and "قائد التزامن" or "متزامن"
+            statusLine = string.format("متصل ✓ | %dms (%s) | %s | جولة %d · صيدات %d", pingVal, coloVal, authTag, gs.roundNum or 1, gs.catchScore or 0)
+            statusColor = isPvp and GOLD or GREEN
         else
             statusLine, statusColor = "انقطع الاتصال — جاري إعادة المحاولة...", RED
         end
-        local stT = makeText(tree, statusLine, smallFont, statusColor)
-        if stT then addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(118 * u)) end
+        local stT = makeText(tree, statusLine, math.floor(14 * u), statusColor)
+        if stT then addToCanvas(canvas, stT, leftX + math.floor(38 * u), fy + math.floor(110 * u)) end
 
         local rowI = 0
-        if isHost then
-            addRow(y0 + rowI * rowGap, "ابدأ اللعب للجميع: " .. stg.nameEn, "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addRow(y0 + rowI * rowGap, "الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
+        if isPvp then
+            addLobbyRow(y0 + rowI * lobbyGap, inAct and "ابدأ جولة ضد الجار الآن! 🔥" or ("ابدأ PvP للجميع: " .. stg.nameEn), inAct and "START_PVP_ROUND" or "START_ACT", nil, st == "IN"); rowI = rowI + 1
+            addLobbyRow(y0 + rowI * lobbyGap, "الطور: لاعب ضد الجار (PvP 🔥)  [تبديل]", "TOGGLE_MODE", nil, true); rowI = rowI + 1
+            addLobbyRow(y0 + rowI * lobbyGap, "من هو الجار؟: " .. nghName .. "  (تبديل)", "CYCLE_NEIGHBOR", nil, true); rowI = rowI + 1
         else
-            addRow(y0 + rowI * rowGap, "دخول الأكت الآن: " .. stg.nameEn, "START_ACT", nil, st == "IN"); rowI = rowI + 1
-            addRow(y0 + rowI * rowGap, "الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
+            addLobbyRow(y0 + rowI * lobbyGap, (isHost and "ابدأ الأكت للجميع: " or "دخول الأكت الآن: ") .. stg.nameEn, "START_ACT", nil, st == "IN"); rowI = rowI + 1
+            addLobbyRow(y0 + rowI * lobbyGap, "الطور: تعاون القصة (CO-OP)  [تبديل لـ PvP]", "TOGGLE_MODE", nil, true); rowI = rowI + 1
         end
-        addRow(y0 + rowI * rowGap, "نسخ الكود: " .. invCode, "COPY_CODE", nil, invCode ~= "....."); rowI = rowI + 1
-        addRow(y0 + rowI * rowGap, "الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true); rowI = rowI + 1
-        addRow(y0 + rowI * rowGap, "الاسم خلف الجدران: " .. (prof.showThroughWalls and "تشغيل ✓" or "إيقاف"), "TOGGLE_WALLTAG", nil, true); rowI = rowI + 1
-        if #peers > 0 then
-            addRow(y0 + rowI * rowGap, "نقل سريع عند خويك  (F6)", "TP_FRIEND", nil, true); rowI = rowI + 1
+        addLobbyRow(y0 + rowI * lobbyGap, "الأكت: " .. stg.nameAr, "OPEN_STAGE", nil, true); rowI = rowI + 1
+        addLobbyRow(y0 + rowI * lobbyGap, "نسخ الكود: " .. invCode, "COPY_CODE", nil, invCode ~= "....."); rowI = rowI + 1
+        if inAct then
+            addLobbyRow(y0 + rowI * lobbyGap, "إعطاء الغرض اللي بيدك لخويك  (G 🎁)", "GIVE_ITEM", nil, #peers > 0); rowI = rowI + 1
+        else
+            addLobbyRow(y0 + rowI * lobbyGap, "الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true); rowI = rowI + 1
         end
-        addRow(y0 + rowI * rowGap, "العودة للعب  (ESC)", "CLOSE", nil, true); rowI = rowI + 1
-        addRow(y0 + rowI * rowGap, "مغادرة الغرفة  (LEAVE)", "LEAVE_ROOM", nil, true); rowI = rowI + 1
-        drawNote(y0 + rowI * rowGap + math.floor(4 * u))
+        if isPvp then
+            addLobbyRow(y0 + rowI * lobbyGap, "رادار الأسماء في PvP: " .. (gs.pvpRadar and "تشغيل" or "إيقاف (واقعي ✓)"), "TOGGLE_PVP_RADAR", nil, true); rowI = rowI + 1
+        else
+            addLobbyRow(y0 + rowI * lobbyGap, "الاسم خلف الجدران: " .. (prof.showThroughWalls and "تشغيل ✓" or "إيقاف"), "TOGGLE_WALLTAG", nil, true); rowI = rowI + 1
+            if #peers > 0 then
+                addLobbyRow(y0 + rowI * lobbyGap, "نقل سريع عند خويك  (F6)", "TP_FRIEND", nil, true); rowI = rowI + 1
+            end
+        end
+        addLobbyRow(y0 + rowI * lobbyGap, "العودة للعب  (ESC)", "CLOSE", nil, true); rowI = rowI + 1
+        addLobbyRow(y0 + rowI * lobbyGap, "مغادرة الغرفة  (LEAVE)", "LEAVE_ROOM", nil, true); rowI = rowI + 1
+        drawNote(y0 + rowI * lobbyGap + math.floor(4 * u))
 
         -- Right-hand Hello Neighbor Back2 Roster Card (guaranteed zero collision with left panel!)
-        local minRx = leftX + panelW + math.floor(44 * u)
-        local rw = math.min(math.floor(510 * u), math.max(math.floor(320 * u), vw - minRx - math.floor(45 * u)))
-        local rx = math.max(minRx, vw - rw - math.floor(55 * u))
-        local ry = fy + math.floor(40 * u)
-        local rh = math.floor(520 * u)
+        local minRx = leftX + panelW + math.floor(40 * u)
+        local rw = math.min(math.floor(530 * u), math.max(math.floor(330 * u), vw - minRx - math.floor(42 * u)))
+        local rx = math.max(minRx, vw - rw - math.floor(50 * u))
+        local ry = fy + math.floor(34 * u)
+        local rh = math.floor(575 * u)
         addImage(tree, canvas, Look.texBack2, rx, ry, rw, rh, CARD_TINT)
 
-        local rTitle = makeText(tree, string.format("اللاعبون في الغرفة  (%d / 8)", #peers + 1), math.floor(22 * u), GOLD)
-        if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(28 * u), ry + math.floor(24 * u)) end
+        local rTitle = makeText(tree, string.format("اللاعبون (%d / 8) · %s", #peers + 1, isPvp and "طور PvP" or "طور تعاون"), math.floor(21 * u), GOLD)
+        if rTitle then addToCanvas(canvas, rTitle, rx + math.floor(26 * u), ry + math.floor(22 * u)) end
 
-        local myChar = puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameEn or "NICKY"
-        local meRow = makeText(tree, string.format("★ %s  (%s · %s)", prof.name, isHost and "المضيف" or "أنت", myChar), math.floor(18 * u), GREEN)
-        if meRow then addToCanvas(canvas, meRow, rx + math.floor(28 * u), ry + math.floor(70 * u)) end
+        local myRoleStr = isPvp and (gs.isPvpNeighbor and "🔴 الجار" or "🟢 متسلل") or (isHost and "المضيف" or "أنت")
+        local myChar = (isPvp and gs.isPvpNeighbor) and "MR. PETERSON" or (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameEn or "NICKY")
+        local meRow = makeText(tree, string.format("★ %s  (%s · %s)", prof.name, myRoleStr, myChar), math.floor(17 * u), (isPvp and gs.isPvpNeighbor) and RED or GREEN)
+        if meRow then addToCanvas(canvas, meRow, rx + math.floor(26 * u), ry + math.floor(66 * u)) end
 
-        local py = ry + math.floor(110 * u)
+        local py = ry + math.floor(104 * u)
         if #peers == 0 then
             local emptyT = makeText(tree, "بانتظار دخول خويك بالكود " .. invCode .. "...", smallFont, GREY)
-            if emptyT then addToCanvas(canvas, emptyT, rx + math.floor(28 * u), py) end
+            if emptyT then addToCanvas(canvas, emptyT, rx + math.floor(26 * u), py) end
         else
             for idx, pr in ipairs(peers) do
                 if idx > 7 then break end
-                local chN = puppet.CHARS[pr.charId] and puppet.CHARS[pr.charId].nameEn or "NICKY"
-                local line = string.format("● %s  [%s · %dms]", pr.name, chN, pr.ping or 20)
-                local pt = makeText(tree, line, math.floor(17 * u), WHITE)
-                if pt then addToCanvas(canvas, pt, rx + math.floor(28 * u), py + (idx - 1) * math.floor(34 * u)) end
+                local prIsNgh = isPvp and ((pr.oid ~= "" and pr.oid == gs.neighborOid) or pr.isPvpNeighbor)
+                local roleBadge = isPvp and (prIsNgh and "🔴 الجار" or "🟢 متسلل") or (puppet.CHARS[pr.charId] and puppet.CHARS[pr.charId].nameEn or "NICKY")
+                local line = string.format("● %s  [%s · %dms]", pr.name, roleBadge, pr.ping or 20)
+                local pt = makeText(tree, line, math.floor(16 * u), prIsNgh and RED or WHITE)
+                if pt then addToCanvas(canvas, pt, rx + math.floor(26 * u), py + (idx - 1) * math.floor(32 * u)) end
             end
         end
 
-        local guideY = ry + rh - math.floor(126 * u)
-        local g1 = makeText(tree, "الاختصارات داخل اللعب:", smallFont, GOLD)
-        local g2 = makeText(tree, "M أو F8 : فتح/إغلاق القائمة", math.floor(14 * u), WHITE)
-        local g3 = makeText(tree, "F6 : انتقال فوري عند خويك", math.floor(14 * u), WHITE)
-        local g4 = makeText(tree, "F7 أو كليك وسط : علامة 3D لأخوياك", math.floor(14 * u), WHITE)
-        local g5 = makeText(tree, "F9 : إخفاء / إظهار الشريط العلوي", math.floor(14 * u), WHITE)
-        if g1 then addToCanvas(canvas, g1, rx + math.floor(28 * u), guideY) end
-        if g2 then addToCanvas(canvas, g2, rx + math.floor(28 * u), guideY + math.floor(23 * u)) end
-        if g3 then addToCanvas(canvas, g3, rx + math.floor(28 * u), guideY + math.floor(44 * u)) end
-        if g4 then addToCanvas(canvas, g4, rx + math.floor(28 * u), guideY + math.floor(65 * u)) end
-        if g5 then addToCanvas(canvas, g5, rx + math.floor(28 * u), guideY + math.floor(86 * u)) end
+        local guideY = ry + rh - math.floor(165 * u)
+        local g1 = makeText(tree, "الاختصارات والمميزات داخل اللعب:", smallFont, GOLD)
+        local g2 = makeText(tree, "M أو F8 : قائمة BODKA Online", math.floor(14 * u), WHITE)
+        local g3 = makeText(tree, "G : إعطاء الغرض اللي بيدك لخويك 🎁", math.floor(14 * u), CYAN)
+        local g4 = makeText(tree, "F5 : تخطي المشهد للجميع / صيحة تنبيه", math.floor(14 * u), WHITE)
+        local g5 = makeText(tree, "F6 : انتقال لخويك (تعاون) · F7 : علامة 3D", math.floor(14 * u), WHITE)
+        local g6 = makeText(tree, "F9 : إخفاء / إظهار الشريط العلوي", math.floor(14 * u), WHITE)
+        if g1 then addToCanvas(canvas, g1, rx + math.floor(26 * u), guideY) end
+        if g2 then addToCanvas(canvas, g2, rx + math.floor(26 * u), guideY + math.floor(23 * u)) end
+        if g3 then addToCanvas(canvas, g3, rx + math.floor(26 * u), guideY + math.floor(45 * u)) end
+        if g4 then addToCanvas(canvas, g4, rx + math.floor(26 * u), guideY + math.floor(67 * u)) end
+        if g5 then addToCanvas(canvas, g5, rx + math.floor(26 * u), guideY + math.floor(89 * u)) end
+        if g6 then addToCanvas(canvas, g6, rx + math.floor(26 * u), guideY + math.floor(111 * u)) end
     end
 
     if selIdx < 1 then selIdx = 1 end
@@ -1050,8 +1079,13 @@ local hudVisible = true
 local hudBarText = nil
 local hudToastBorder = nil
 local hudToastText = nil
+local hudBannerBorder = nil
+local hudBannerText = nil
 local toastMsg = ""
 local toastUntil = 0
+local bannerMsg = ""
+local bannerColor = RED
+local bannerUntil = 0
 local tagPool = {} -- { border, text, slot }
 
 function M.toggleHud()
@@ -1061,6 +1095,12 @@ end
 function M.toast(msg, durationSec)
     toastMsg = tostring(msg or "")
     toastUntil = os.clock() + (durationSec or 4.5)
+end
+
+function M.banner(msg, isRed, durationSec)
+    bannerMsg = tostring(msg or "")
+    bannerColor = isRed and { R = 0.62, G = 0.03, B = 0.03, A = 0.94 } or { R = 0.04, G = 0.24, B = 0.12, A = 0.94 }
+    bannerUntil = os.clock() + (durationSec or 3.5)
 end
 
 local function ensureHudOverlay()
@@ -1074,6 +1114,8 @@ local function ensureHudOverlay()
     hudBarText = nil
     hudToastBorder = nil
     hudToastText = nil
+    hudBannerBorder = nil
+    hudBannerText = nil
     tagPool = {}
     if not hudOv then return nil end
 
@@ -1119,6 +1161,25 @@ local function ensureHudOverlay()
         hudToastText = tText
     end
 
+    -- Dramatic Center Banner (PvP Catch Jumpscare / Role Reveal!)
+    local bBorder = makeWidgetObj(tree, "/Script/UMG.Border")
+    local bText = makeText(tree, "", math.floor(30 * u), WHITE)
+    if bBorder and bText then
+        pcall(function()
+            if isObj(Look.texBack2) then bBorder:SetBrushFromTexture(Look.texBack2) end
+            bBorder:SetBrushColor({ R = 0.62, G = 0.03, B = 0.03, A = 0.94 })
+            bBorder:SetPadding({ Left = math.floor(42 * u), Top = math.floor(20 * u), Right = math.floor(42 * u), Bottom = math.floor(20 * u) })
+            bBorder:SetContent(bText)
+            bBorder:SetVisibility(1)
+        end)
+        local sl = addToCanvas(canvas, bBorder, 0, math.floor(vh * 0.34), nil, nil, 0.5, 0.5)
+        if sl then
+            pcall(function() sl:SetAnchors({ Minimum = { X = 0.5, Y = 0.0 }, Maximum = { X = 0.5, Y = 0.0 } }) end)
+        end
+        hudBannerBorder = bBorder
+        hudBannerText = bText
+    end
+
     return hudOv
 end
 
@@ -1143,13 +1204,15 @@ local function ensureTagSlot(idx)
     return tagPool[idx]
 end
 
--- Update top HUD, toast, AND 3D floating name tags above every friend + ping markers!
-function M.tickHudAndTags(netState, markers, prof)
+-- Update top HUD, toast, dramatic PvP banner, AND 3D floating name tags above every friend + ping markers!
+function M.tickHudAndTags(netState, markers, prof, gs)
+    gs = gs or {}
     local inRoom = netState and (netState.roomId ~= ipc.DIAG_ROOM_ID) and (netState.status == "IN" or netState.status == "CONNECTING")
     local now = os.clock()
     local showToast = (toastMsg ~= "" and now < toastUntil)
+    local showBanner = (bannerMsg ~= "" and now < bannerUntil)
 
-    if (not inRoom) and (not showToast) then
+    if (not inRoom) and (not showToast) and (not showBanner) then
         if isOverlayAlive(hudOv) then
             pcall(function() hudOv.widget:SetVisibility(1) end)
         end
@@ -1160,24 +1223,38 @@ function M.tickHudAndTags(netState, markers, prof)
     if not ov then return end
     pcall(function() ov.widget:SetVisibility(3) end) -- HitTestInvisible
 
-    -- 1. Top status bar
+    -- 1. Top status bar (mode-aware!)
     if hudBarText then
         if inRoom and hudVisible and (not menuOpen) then
             local peers = netState.peers or {}
             local barStr
+            local barColor = { R = 1.0, G = 1.0, B = 1.0, A = 0.90 }
             if netState.status == "CONNECTING" then
                 barStr = "BODKA ONLINE  |  جاري الاتصال بسحابة Edge...  |  M / F8 القائمة"
+            elseif gs.mode == "PVP" then
+                if gs.isPvpNeighbor then
+                    barStr = string.format("🔴 أنت الجار (Mr. Peterson)  |  امسك المتسللين!  |  صيدات: %d  |  لاعبين: %d  |  M القائمة",
+                        gs.catchScore or 0, #peers + 1)
+                    barColor = { R = 0.55, G = 0.08, B = 0.08, A = 0.92 }
+                elseif gs.distToThreat and gs.distToThreat <= 12.0 then
+                    barStr = string.format("⚠️ الجار الحقيقي (%s) قريب منك (%dm) — اهرب!!",
+                        gs.neighborName or "الجار", math.floor(gs.distToThreat + 0.5))
+                    barColor = { R = 0.72, G = 0.06, B = 0.06, A = 0.95 }
+                else
+                    barStr = string.format("🟢 متسلل (PvP)  |  الجار: %s  |  صيدات: %d  |  G أعطِ غرض  |  M القائمة",
+                        gs.neighborName or "الجار", gs.catchScore or 0)
+                end
             else
                 barStr = string.format(
-                    "BODKA ONLINE  |  كود: %s  |  لاعبين: %d  |  %dms (%s)  |  M القائمة  ·  F6 نقل  ·  F7 علامة  ·  F9 إخفاء",
+                    "BODKA تعاون  |  كود: %s  |  لاعبين: %d  |  %dms  |  G أعطِ غرض  ·  F5 مشهد  ·  F6 نقل  ·  M القائمة",
                     netState.inviteCode ~= "" and netState.inviteCode or "LIVE",
                     #peers + 1,
-                    netState.ping or 18,
-                    netState.colo or "EDGE"
+                    netState.ping or 18
                 )
             end
             pcall(function()
                 hudBarText.border:SetVisibility(3)
+                hudBarText.border:SetBrushColor(barColor)
                 if hudBarText.last ~= barStr then
                     hudBarText.last = barStr
                     hudBarText.text:SetText(toFText(barStr))
@@ -1196,6 +1273,19 @@ function M.tickHudAndTags(netState, markers, prof)
                 hudToastText:SetText(toFText(toastMsg))
             else
                 hudToastBorder:SetVisibility(1)
+            end
+        end)
+    end
+
+    -- 2b. Dramatic Center PvP Catch / Role Banner
+    if hudBannerBorder and hudBannerText then
+        pcall(function()
+            if showBanner and (not menuOpen) then
+                hudBannerBorder:SetVisibility(3)
+                hudBannerBorder:SetBrushColor(bannerColor)
+                hudBannerText:SetText(toFText(bannerMsg))
+            else
+                hudBannerBorder:SetVisibility(1)
             end
         end)
     end
@@ -1238,7 +1328,10 @@ function M.tickHudAndTags(netState, markers, prof)
                     label = string.format("%s (%dm)", mk.label, distM)
                 end
 
-                if (not onScreen) and (prof.showThroughWalls or mk.alwaysShow) and camLoc and camRot then
+                -- Realistic stealth in PvP mode (unless pvpRadar is enabled!): hide distant tags!
+                if mk.maxDistM and distM > mk.maxDistM then
+                    visible = false
+                elseif (not onScreen) and ((not mk.noOffscreen) and (prof.showThroughWalls or mk.alwaysShow)) and camLoc and camRot then
                     -- Clamp gracefully to left/right edge when friend is behind you
                     local ang = math.deg(math.atan(mk.pos.Y - camLoc.Y, mk.pos.X - camLoc.X))
                     local rel = ((ang - (camRot.Yaw or 0) + 540.0) % 360.0) - 180.0
@@ -1285,7 +1378,8 @@ local lastInjHover = nil
 local menuCursorForced = false
 local lastToggleAt = 0
 
-function M.tickMenu(netState, prof, callbacks)
+function M.tickMenu(netState, prof, callbacks, gs)
+    gs = gs or {}
     local now = os.clock()
     local curW = puppet.getWorld()
     if not curW then
@@ -1415,12 +1509,30 @@ function M.tickMenu(netState, prof, callbacks)
             screen = "LOBBY"; selIdx = 1; drawnSig = ""
         elseif act == "START_ACT" then
             local stg = puppet.STAGES[selectedStageIdx] or puppet.STAGES[1]
-            if netState and netState.isHost then
-                ipc.sendEvent("STAGE:" .. stg.map)
+            if callbacks and callbacks.onStartAct then
+                M.close()
+                callbacks.onStartAct(stg.map, stg.nameAr)
+            else
+                if netState and netState.isHost then ipc.sendEvent("STAGE:" .. stg.map) end
+                M.close()
+                M.toast("جاري تحميل " .. stg.nameAr .. "...", 4.0)
+                if callbacks and callbacks.onOpenStage then callbacks.onOpenStage(stg.map) end
             end
+        elseif act == "TOGGLE_MODE" then
+            if callbacks and callbacks.onToggleMode then callbacks.onToggleMode() end
+            drawnSig = ""
+        elseif act == "CYCLE_NEIGHBOR" then
+            if callbacks and callbacks.onCycleNeighbor then callbacks.onCycleNeighbor() end
+            drawnSig = ""
+        elseif act == "START_PVP_ROUND" then
             M.close()
-            M.toast("جاري تحميل " .. stg.nameAr .. "...", 4.0)
-            if callbacks and callbacks.onOpenStage then callbacks.onOpenStage(stg.map) end
+            if callbacks and callbacks.onStartPvpRound then callbacks.onStartPvpRound() end
+        elseif act == "TOGGLE_PVP_RADAR" then
+            if callbacks and callbacks.onTogglePvpRadar then callbacks.onTogglePvpRadar() end
+            drawnSig = ""
+        elseif act == "GIVE_ITEM" then
+            M.close()
+            if callbacks and callbacks.onGiveItem then callbacks.onGiveItem() end
         elseif act == "OPEN_CHAR" then
             screen = "CHAR"; selIdx = (prof.charId or 0) + 1; drawnSig = ""
         elseif act == "PICK_CHAR" then
@@ -1476,6 +1588,10 @@ function M.tickMenu(netState, prof, callbacks)
             if callbacks and callbacks.onTeleportFriend then callbacks.onTeleportFriend() end
         elseif (tok == "F7" or tok == "PING") and (not menuOpen) then
             if callbacks and callbacks.onDropPing then callbacks.onDropPing() end
+        elseif tok == "GIVE_ITEM" and (not menuOpen) then
+            if callbacks and callbacks.onGiveItem then callbacks.onGiveItem() end
+        elseif tok == "F5_ACT" and (not menuOpen) then
+            if callbacks and callbacks.onF5Action then callbacks.onF5Action() end
         elseif menuOpen then
             if tok == "UP" and #buttons > 0 then
                 for step = 1, #buttons do
@@ -1573,11 +1689,19 @@ function M.tickMenu(netState, prof, callbacks)
         peerSig,
         tostring(math.floor(vw)),
         tostring(math.floor(vh)),
+        tostring(gs.mode or "COOP"),
+        tostring(gs.neighborOid or ""),
+        tostring(gs.neighborName or ""),
+        tostring(gs.roundNum or 1),
+        tostring(gs.catchScore or 0),
+        tostring(gs.pvpRadar == true),
+        tostring(gs.inAct == true),
+        tostring(gs.isAuthority == true),
     }, "|")
 
     if sig ~= drawnSig or not isOverlayAlive(menuOv) then
         lastStyledSel = -1
-        if rebuildScreen(netState, prof) then
+        if rebuildScreen(netState, prof, gs) then
             drawnSig = sig
         else
             drawnSig = ""
@@ -1627,6 +1751,8 @@ function M.onWorldChanged()
     hudBarText = nil
     hudToastBorder = nil
     hudToastText = nil
+    hudBannerBorder = nil
+    hudBannerText = nil
     tagPool = {}
     injectedMenu = nil
     Look.styleOwner = nil

@@ -124,7 +124,7 @@ function M.checkUpdate()
     return rawCmd("UPDATE")
 end
 
-M.MOD_VERSION = "1.1.6"
+M.MOD_VERSION = "2.0.0"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)
@@ -181,25 +181,29 @@ function M.tick(keyMode, pose)
                 local vtag = p[12] or ""
                 local charId = tonumber(vtag:match("c(%d+)")) or 0
                 local mapName = vtag:match("m([^:]+)") or ""
+                local peerOid = vtag:match("o([^:]+)") or p[1]
+                local roleNum = tonumber(vtag:match("r(%d+)")) or 0
                 local fl = tonumber(p[10]) or 1
                 res.peers[#res.peers + 1] = {
-                    id      = p[1],
-                    name    = p[2],
-                    x       = (tonumber(p[3]) or 0) * 100.0,
-                    y       = (tonumber(p[4]) or 0) * 100.0,
-                    z       = (tonumber(p[5]) or 0) * 100.0,
-                    yaw     = tonumber(p[6]) or 0,
-                    bx      = tonumber(p[7]) or 0,
-                    by      = tonumber(p[8]) or 0,
-                    spd     = tonumber(p[9]) or 0,
-                    fl      = fl,
-                    crouch  = ((fl & 2) ~= 0),
-                    jump    = ((fl & 4) ~= 0),
-                    isHost  = ((fl & 8) ~= 0),
-                    ping    = tonumber(p[11]) or 20,
-                    charId  = charId,
-                    mapName = mapName,
-                    vtag    = vtag,
+                    id            = p[1],
+                    oid           = peerOid,
+                    name          = p[2],
+                    x             = (tonumber(p[3]) or 0) * 100.0,
+                    y             = (tonumber(p[4]) or 0) * 100.0,
+                    z             = (tonumber(p[5]) or 0) * 100.0,
+                    yaw           = tonumber(p[6]) or 0,
+                    bx            = tonumber(p[7]) or 0,
+                    by            = tonumber(p[8]) or 0,
+                    spd           = tonumber(p[9]) or 0,
+                    fl            = fl,
+                    crouch        = ((fl & 2) ~= 0),
+                    jump          = ((fl & 4) ~= 0),
+                    isHost        = ((fl & 8) ~= 0),
+                    isPvpNeighbor = (roleNum == 1) or ((fl & 16) ~= 0),
+                    ping          = tonumber(p[11]) or 20,
+                    charId        = charId,
+                    mapName       = mapName,
+                    vtag          = vtag,
                 }
             end
         end

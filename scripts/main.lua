@@ -27,14 +27,59 @@ end
 
 -- Built-in UE4SS RegisterKeyBind (works 100% even in Exclusive Fullscreen & under Discord/Steam overlays!)
 -- Unused letter 'M' opens BODKA Online directly (and types normally when menu is open!)
-pcall(function() RegisterKeyBind(Key.M, function() if not ui.isOpen() then queueKey("M_OPEN") end end) end)
-pcall(function() RegisterKeyBind(Key.F8, function() queueKey("F8") end) end)
-pcall(function() RegisterKeyBind(Key.F4, function() queueKey("F8") end) end)
-pcall(function() RegisterKeyBind(Key.INSERT, function() queueKey("F8") end) end)
-pcall(function() RegisterKeyBind(Key.O, { ModifierKey.CONTROL }, function() queueKey("F8") end) end)
-pcall(function() RegisterKeyBind(Key.F6, function() queueKey("F6") end) end)
-pcall(function() RegisterKeyBind(Key.F7, function() queueKey("F7") end) end)
-pcall(function() RegisterKeyBind(Key.F9, function() queueKey("F9") end) end)
+local regKeys = {}
+local function bindKeySafe(label, keyVal, mods, tok, onlyWhenClosed)
+    if not keyVal then return end
+    local ok = pcall(function()
+        if mods then
+            RegisterKeyBind(keyVal, mods, function()
+                if onlyWhenClosed and ui.isOpen() then return end
+                queueKey(tok)
+            end)
+        else
+            RegisterKeyBind(keyVal, function()
+                if onlyWhenClosed and ui.isOpen() then return end
+                queueKey(tok)
+            end)
+        end
+    end)
+    if ok then regKeys[#regKeys + 1] = label end
+end
+
+bindKeySafe("M", Key and Key.M, nil, "M_OPEN", true)
+bindKeySafe("F8", Key and Key.F8, nil, "F8", false)
+bindKeySafe("F4", Key and Key.F4, nil, "F8", false)
+bindKeySafe("INS", Key and Key.INSERT, nil, "F8", false)
+bindKeySafe("Ctrl+O", Key and Key.O, ModifierKey and { ModifierKey.CONTROL }, "F8", false)
+bindKeySafe("F6", Key and Key.F6, nil, "F6", true)
+bindKeySafe("F7", Key and Key.F7, nil, "F7", true)
+bindKeySafe("F9", Key and Key.F9, nil, "F9", true)
+ipc.log("Registered hotkeys: " .. table.concat(regKeys, ", "))
+
+local startupHornPlayed = false
+local startupHornAt = os.clock() + 3.0
+
+local function playHornSound()
+    local w = puppet.getWorld(true)
+    local gs = puppet.gameplayStatics()
+    if not w or not gs then return false end
+    local snd = puppet.loadAsset("/Game/Sounds/cutscenes/Act3/car_horn.car_horn")
+        or puppet.loadAsset("/Game/Sounds/cutscenes/Act3/bicyclesb_bell.bicyclesb_bell")
+    if not snd then
+        ipc.log("Horn sound asset not found")
+        return false
+    end
+    local ok, err = pcall(function()
+        gs:PlaySound2D(w, snd, 1.0, 1.0, 0.0, nil, nil)
+    end)
+    if ok then
+        ipc.log("PLAYED_HORN_SOUND OK!")
+        return true
+    else
+        ipc.log("PlaySound2D err: " .. tostring(err))
+        return false
+    end
+end
 
 local function clearAllPuppets()
     for _, entry in pairs(remotePuppets) do
@@ -154,8 +199,17 @@ local function tickGameThread()
         handleSyncEvents(net.events, net.isHost)
     end
 
+    -- Play startup "tooot" audio test once right after opening the game!
+    if (not startupHornPlayed) and (now >= startupHornAt) and (curWorld == "Start" or curWorld:find("Act")) then
+        startupHornPlayed = true
+        playHornSound()
+    end
+
     -- Callbacks for UI actions
     local callbacks = {
+        onPlayHorn = function()
+            playHornSound()
+        end,
         onOpenStage = function(mapName)
             clearAllPuppets()
             puppet.openStage(mapName)

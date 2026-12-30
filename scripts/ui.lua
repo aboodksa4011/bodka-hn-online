@@ -538,6 +538,7 @@ local menuOpen = false
 local screen = "CLOSED" -- CLOSED, NAME, HOME, JOIN, LOBBY, STAGE, CHAR
 local selIdx = 1
 local typedText = ""
+local activeTextBox = nil -- native UE4 EditableTextBox for rock-solid Arabic/English typing!
 local noteText = ""
 local noteOk = true
 local drawnSig = ""
@@ -546,21 +547,53 @@ local previewPuppet = nil
 local previewSpin = 0.0
 local selectedStageIdx = 1
 local cursorForcedByUs = false
+local hiddenNativeMenu = nil
 
-local function setMouseForMenu(enable)
-    local pc = puppet.getPlayerController()
-    if not pc then return end
+local function lockMenuInput(enable)
+    local pc = puppet.getPlayerController(true)
+    local wbl = puppet.loadAsset("/Script/UMG.Default__WidgetBlueprintLibrary")
     if enable then
         cursorForcedByUs = true
-        pcall(function() pc.bShowMouseCursor = true end)
-    elseif cursorForcedByUs then
-        cursorForcedByUs = false
-        -- Only hide cursor if we are in active gameplay (no native menu on screen)
+        if pc then pcall(function() pc.bShowMouseCursor = true end) end
+        -- Hide the ENTIRE underlying native Hello Neighbor menu so it can NEVER steal keyboard arrows/typing!
         local nat = findVisibleNativeMenu()
-        if not nat then
-            pcall(function() pc.bShowMouseCursor = false end)
+        if nat and nat:IsValid() then
+            hiddenNativeMenu = nat
+            pcall(function() nat:SetVisibility(1) end) -- Collapsed
+        end
+        -- Lock UE4 input strictly to our BODKA overlay widget!
+        if pc and wbl and isOverlayAlive(menuOv) then
+            pcall(function() wbl:SetInputMode_UIOnlyEx(pc, menuOv.widget, 0) end)
+        end
+    else
+        -- Restore underlying Hello Neighbor menu if we hid it!
+        if hiddenNativeMenu then
+            pcall(function()
+                if hiddenNativeMenu:IsValid() then
+                    hiddenNativeMenu:SetVisibility(0) -- Visible
+                    if pc and wbl then
+                        wbl:SetInputMode_GameAndUIEx(pc, hiddenNativeMenu, 0, false)
+                    end
+                end
+            end)
+            hiddenNativeMenu = nil
+        else
+            if pc and wbl then
+                pcall(function() wbl:SetInputMode_GameOnly(pc) end)
+            end
+        end
+        if cursorForcedByUs then
+            cursorForcedByUs = false
+            local nat = findVisibleNativeMenu()
+            if (not nat) and pc then
+                pcall(function() pc.bShowMouseCursor = false end)
+            end
         end
     end
+end
+
+local function setMouseForMenu(enable)
+    lockMenuInput(enable)
 end
 
 local function destroyPreview()
@@ -574,10 +607,13 @@ function M.isOpen()
     return menuOpen
 end
 
--- NEVER trap keyboard input unless the overlay widget is genuinely alive & visible on screen!
+-- NEVER trap keyboard via WndProc when native EditableTextBox is active (so UE4 handles Arabic/English/Backspace/Paste natively!)
 function M.keyMode()
-    if menuOpen and isOverlayAlive(menuOv) then return 2 end
-    return 0
+    if not (menuOpen and isOverlayAlive(menuOv)) then return 0 end
+    if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+        return 0
+    end
+    return 2
 end
 
 function M.setNote(msg, ok)
@@ -609,6 +645,7 @@ function M.close()
     screen = "CLOSED"
     drawnSig = ""
     buttons = {}
+    activeTextBox = nil
     destroyPreview()
     if isOverlayAlive(menuOv) then
         pcall(function()
@@ -639,6 +676,9 @@ local function rebuildScreen(netState, prof)
 
     pcall(function() ov.canvas:ClearChildren() end)
     buttons = {}
+    activeTextBox = nil
+    -- Re-assert UIOnly input lock so Hello Neighbor underneath stays 100% locked out while BODKA menu is open!
+    lockMenuInput(true)
 
     local vw, vh = getViewportScaledSize()
     local u = vh / 1080.0
@@ -676,11 +716,45 @@ local function rebuildScreen(netState, prof)
         end
     end
 
-    local function drawField(y, valueStr, sizePx)
-        local btn, tb, bgImg = addButton(tree, canvas, leftX + math.floor(34 * u), y, panelW - math.floor(68 * u), math.floor(56 * u), valueStr, sizePx or btnFont, true)
-        if btn then
-            styleButton(btn, true, true, tb, bgImg)
-            pcall(function() btn:SetIsEnabled(false) end)
+    local function drawInputBox(y, initialStr, hintStr, sizePx)
+        local bx = leftX + math.floor(34 * u)
+        local bw = panelW - math.floor(68 * u)
+        local bh = math.floor(56 * u)
+        -- Crisp dark frame behind the native UE4 EditableTextBox
+        addImage(tree, canvas, Look.texBackBtn or Look.texBack2, bx - 8, y - 4, bw + 16, bh + 8, { R = 0.03, G = 0.03, B = 0.05, A = 0.98 })
+        local etb = makeWidgetObj(tree, "/Script/UMG.EditableTextBox")
+        if etb then
+            pcall(function()
+                if Look.normalFont and Look.normalFont:IsValid() then
+                    etb.WidgetStyle.Font.FontObject = Look.normalFont
+                    etb.WidgetStyle.Font.TypefaceFontName = FName("Default")
+                end
+                etb.WidgetStyle.Font.Size = math.max(16, math.floor(sizePx or btnFont))
+                etb.WidgetStyle.ForegroundColor.SpecifiedColor.R = 1.0
+                etb.WidgetStyle.ForegroundColor.SpecifiedColor.G = 0.95
+                etb.WidgetStyle.ForegroundColor.SpecifiedColor.B = 0.45
+                etb.WidgetStyle.ForegroundColor.SpecifiedColor.A = 1.0
+                etb.WidgetStyle.ForegroundColor.ColorUseRule = 0
+                etb.WidgetStyle.BackgroundColor.SpecifiedColor.R = 0.06
+                etb.WidgetStyle.BackgroundColor.SpecifiedColor.G = 0.07
+                etb.WidgetStyle.BackgroundColor.SpecifiedColor.B = 0.10
+                etb.WidgetStyle.BackgroundColor.SpecifiedColor.A = 0.96
+                etb.WidgetStyle.BackgroundColor.ColorUseRule = 0
+                etb:SetText(toFText(initialStr or ""))
+                etb:SetHintText(toFText(hintStr or ""))
+                etb:SetIsReadOnly(false)
+            end)
+            addToCanvas(canvas, etb, bx, y, bw, bh)
+            pcall(function() etb:SetKeyboardFocus() end)
+            activeTextBox = etb
+            ipc.log("Created native UE4 EditableTextBox!")
+        else
+            -- Fallback display field if EditableTextBox unavailable
+            local btn, tb, bgImg = addButton(tree, canvas, bx, y, bw, bh, (initialStr or "") .. "_", sizePx or btnFont, true)
+            if btn then
+                styleButton(btn, true, true, tb, bgImg)
+                pcall(function() btn:SetIsEnabled(false) end)
+            end
         end
     end
 
@@ -703,16 +777,16 @@ local function rebuildScreen(netState, prof)
     if screen == "NAME" then
         local fy = topY + math.floor(110 * u)
         drawFrame(fy, math.floor(360 * u), "BODKA ONLINE  |  اسم اللاعب")
-        local sub = makeText(tree, "اكتب اسمك اللي بيظهر فوق راسك لأخوياك:", smallFont, WHITE)
+        local sub = makeText(tree, "اضغط داخل المربع واكتب اسمك ثم اضغط تأكيد:", smallFont, WHITE)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(70 * u)) end
-        drawField(fy + math.floor(104 * u), (typedText ~= "" and typedText or "") .. "_", math.floor(24 * u))
-        addRow(fy + math.floor(182 * u), "تأكيد الاسم  (CONFIRM)", "SAVE_NAME", nil, typedText:gsub("%s+", "") ~= "")
+        drawInputBox(fy + math.floor(104 * u), typedText, "اكتب اسمك هنا...", math.floor(24 * u))
+        addRow(fy + math.floor(182 * u), "تأكيد الاسم  (CONFIRM)", "SAVE_NAME", nil, true)
         addRow(fy + math.floor(182 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
         drawNote(fy + math.floor(300 * u))
 
     elseif screen == "HOME" then
-        local fy = topY + math.floor(30 * u)
-        local frameH = math.floor(118 * u) + 7 * rowGap + math.floor(46 * u)
+        local fy = topY + math.floor(10 * u)
+        local frameH = math.floor(118 * u) + 8 * rowGap + math.floor(40 * u)
         drawFrame(fy, frameH, "BODKA ONLINE v" .. ipc.MOD_VERSION .. "  —  أونلاين")
         local sub = makeText(tree, "سحابة BODKA Edge · تحديث تلقائي · زر القائمة: M أو F8", smallFont, GOLD)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(66 * u)) end
@@ -723,18 +797,19 @@ local function rebuildScreen(netState, prof)
         addRow(y0 + 2 * rowGap, "دخول بكود غرفة  (JOIN CODE)", "OPEN_JOIN", nil, true)
         addRow(y0 + 3 * rowGap, "الشخصية: " .. (puppet.CHARS[prof.charId] and puppet.CHARS[prof.charId].nameAr or "نيكي"), "OPEN_CHAR", nil, true)
         addRow(y0 + 4 * rowGap, "الاسم: " .. (prof.name ~= "" and prof.name or "Player"), "OPEN_NAME", nil, true)
-        addRow(y0 + 5 * rowGap, "فحص التحديثات  (UPDATE)", "CHECK_UPDATE", nil, true)
-        addRow(y0 + 6 * rowGap, "إغلاق القائمة  (ESC)", "CLOSE", nil, true)
-        drawNote(y0 + 7 * rowGap + math.floor(8 * u))
+        addRow(y0 + 5 * rowGap, "اختبار الصوت  (طووووط!)", "TEST_HORN", nil, true)
+        addRow(y0 + 6 * rowGap, "فحص التحديثات  (UPDATE)", "CHECK_UPDATE", nil, true)
+        addRow(y0 + 7 * rowGap, "إغلاق القائمة  (ESC)", "CLOSE", nil, true)
+        drawNote(y0 + 8 * rowGap + math.floor(6 * u))
 
     elseif screen == "JOIN" then
         local fy = topY + math.floor(100 * u)
         drawFrame(fy, math.floor(380 * u), "دخول بكود الغرفة  (JOIN)")
-        local sub = makeText(tree, "اكتب الكود (مثال N5BN) أو الصقه بـ Ctrl+V:", smallFont, WHITE)
+        local sub = makeText(tree, "اضغط داخل المربع واكتب الكود (مثال N5BN) أو Ctrl+V:", smallFont, WHITE)
         if sub then addToCanvas(canvas, sub, leftX + math.floor(38 * u), fy + math.floor(70 * u)) end
-        drawField(fy + math.floor(104 * u), (typedText ~= "" and typedText or "BDK-____"), math.floor(26 * u))
+        drawInputBox(fy + math.floor(104 * u), typedText, "BDK-XXXX", math.floor(26 * u))
         local busy = (st == "CONNECTING")
-        addRow(fy + math.floor(182 * u), busy and "جاري الاتصال..." or "دخول الغرفة  (JOIN)", "DO_JOIN", nil, (#typedText >= 4) and (not busy))
+        addRow(fy + math.floor(182 * u), busy and "جاري الاتصال..." or "دخول الغرفة  (JOIN)", "DO_JOIN", nil, not busy)
         addRow(fy + math.floor(182 * u) + rowGap, "رجوع  (BACK)", "GO_HOME", nil, true)
         drawNote(fy + math.floor(304 * u))
 
@@ -1215,13 +1290,21 @@ function M.tickMenu(netState, prof, callbacks)
         elseif act == "OPEN_NAME" then
             screen = "NAME"; typedText = prof.name or ""; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "SAVE_NAME" then
-            local clean = typedText:gsub("^%s+", ""):gsub("%s+$", "")
+            if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+                pcall(function() typedText = activeTextBox:GetText():ToString() end)
+            end
+            local clean = (typedText or ""):gsub("^%s+", ""):gsub("%s+$", "")
             if clean ~= "" then
                 prof.name = clean
                 ipc.saveProfile(prof)
                 M.setNote("تم حفظ اسمك: " .. clean, true)
                 screen = "HOME"; selIdx = 1; drawnSig = ""
+            else
+                M.setNote("اكتب اسمك داخل المربع أولاً!", false)
             end
+        elseif act == "TEST_HORN" then
+            if callbacks and callbacks.onPlayHorn then callbacks.onPlayHorn() end
+            M.setNote("طوووووووط! 🔊 تم اختبار الصوت ✓", true)
         elseif act == "JOIN_PUBLIC" then
             if (prof.name or "") == "" then prof.name = "Player"; ipc.saveProfile(prof) end
             ipc.joinPublic(prof.name, prof.oid)
@@ -1235,9 +1318,17 @@ function M.tickMenu(netState, prof, callbacks)
         elseif act == "OPEN_JOIN" then
             screen = "JOIN"; typedText = ""; selIdx = 1; noteText = ""; drawnSig = ""
         elseif act == "DO_JOIN" then
+            if activeTextBox and pcall(function() return activeTextBox:IsValid() end) and activeTextBox:IsValid() then
+                pcall(function() typedText = activeTextBox:GetText():ToString() end)
+            end
+            local codeClean = (typedText or ""):gsub("[^A-Za-z0-9%-]", ""):upper()
+            if #codeClean < 4 then
+                M.setNote("اكتب كود الغرفة (4 أحرف على الأقل مثل N5BN)!", false)
+                return
+            end
             if (prof.name or "") == "" then prof.name = "Player"; ipc.saveProfile(prof) end
-            ipc.join(typedText, prof.name, prof.oid)
-            M.setNote("جاري البحث عن الغرفة " .. typedText .. "...", true)
+            ipc.join(codeClean, prof.name, prof.oid)
+            M.setNote("جاري البحث عن الغرفة " .. codeClean .. "...", true)
             drawnSig = ""
         elseif act == "OPEN_STAGE" then
             screen = "STAGE"; selIdx = selectedStageIdx; drawnSig = ""
@@ -1388,7 +1479,7 @@ function M.tickMenu(netState, prof, callbacks)
     end
     local sig = table.concat({
         screen,
-        typedText,
+        (activeTextBox ~= nil) and "" or typedText,
         noteText,
         tostring(noteOk),
         tostring(selectedStageIdx),
@@ -1450,6 +1541,8 @@ function M.onWorldChanged()
     screen = "CLOSED"
     drawnSig = ""
     buttons = {}
+    activeTextBox = nil
+    hiddenNativeMenu = nil
     menuOv = nil
     hudOv = nil
     hudBarText = nil

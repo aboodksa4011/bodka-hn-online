@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "1.1.1",
-    "notes":  "Fix menu double-toggle, stuck controls on map load, and clean responsive layout"
+    "version":  "1.1.2",
+    "notes":  "Native EditableTextBox input + UIOnly focus lock + M hotkey + Startup car horn test"
 }

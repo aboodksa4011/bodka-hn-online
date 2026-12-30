@@ -1666,6 +1666,7 @@ local lastStyledSel = -1
 local lastInjHover = nil
 local menuCursorForced = false
 local lastToggleAt = 0
+local lastLobbyRebuildAt = 0
 
 function M.tickMenu(netState, prof, callbacks, gs)
     gs = gs or {}
@@ -2083,11 +2084,18 @@ function M.tickMenu(netState, prof, callbacks, gs)
     }, "|")
 
     if sig ~= drawnSig or not isOverlayAlive(menuOv) then
-        lastStyledSel = -1
-        if rebuildScreen(netState, prof, gs) then
-            drawnSig = sig
-        else
-            drawnSig = ""
+        local canRebuild = true
+        if screen == "LOBBY" and isOverlayAlive(menuOv) and drawnSig ~= "" and (now - lastLobbyRebuildAt) < 0.35 and (not inputs or #inputs == 0) then
+            canRebuild = false
+        end
+        if canRebuild then
+            lastStyledSel = -1
+            if rebuildScreen(netState, prof, gs) then
+                drawnSig = sig
+                if screen == "LOBBY" then lastLobbyRebuildAt = now end
+            else
+                drawnSig = ""
+            end
         end
     elseif screen == "LOBBY" and isObj(lobbyStatusTb) and netState and netState.status == "IN" then
         -- Live-update Lobby ping text IN-PLACE with ZERO canvas clear or button flicker!
@@ -2169,7 +2177,7 @@ local HACK_ITEMS = {
     { id = "BRING",     label = "[TP] سحب كل اللاعبين عندك الآن",           toggle = nil,     danger = false },
     { id = "TP_NGH",    label = "[NGH] رمي الجار فوق رأس أخوياك!",          toggle = nil,     danger = true  },
     { id = "FREEZE",    label = "[FRZ] تجميد / فك تجميد كل اللاعبين",       toggle = "frozenOthers", danger = true },
-    { id = "EXIT",      label = "[F3] إيقاف وضع الهاك وإزالة الواجهة",      toggle = nil,     danger = false },
+    { id = "EXIT",      label = "[F3 / END] إيقاف وضع الهاك وإزالة الواجهة", toggle = nil,     danger = false },
 }
 
 function M.triggerFullScreenImage(durationSec)
@@ -2200,10 +2208,6 @@ function M.tickFullScreenImage()
         if isOverlayAlive(scareOv) then
             pcall(function() scareOv.canvas:ClearChildren(); scareOv.widget:RemoveFromParent() end)
         end
-        scareOv = createOverlay(250)
-        if not scareOv then return end
-        scareBuiltWorld = wAddr
-        local vw, vh = getViewportScaledSize()
         local krl = puppet.loadAsset("/Script/Engine.Default__KismetRenderingLibrary")
         local imgPath = ipc.ensureCustomArtFile()
         local tex = nil
@@ -2211,15 +2215,21 @@ function M.tickFullScreenImage()
             local okT, t = pcall(function() return krl:ImportFileAsTexture2D(w, imgPath) end)
             if okT and isObj(t) then tex = t end
         end
+        if not isObj(tex) then
+            scareUntil = 0
+            return
+        end
+        scareOv = createOverlay(250)
+        if not scareOv then return end
+        scareBuiltWorld = wAddr
+        local vw, vh = getViewportScaledSize()
         -- Fullscreen opaque backing + full-bleed photo covering 100% of the screen!
         local bg = makeWidgetObj(scareOv.tree, "/Script/UMG.Border")
         if bg then
             pcall(function() bg:SetBrushColor({ R = 0.0, G = 0.0, B = 0.0, A = 1.0 }); bg:SetVisibility(3) end)
             addToCanvas(scareOv.canvas, bg, 0, 0, vw, vh)
         end
-        if isObj(tex) then
-            addImage(scareOv.tree, scareOv.canvas, tex, 0, 0, vw, vh, WHITE)
-        end
+        addImage(scareOv.tree, scareOv.canvas, tex, 0, 0, vw, vh, WHITE)
         pcall(function() scareOv.widget:SetVisibility(3) end)
     end
 end
@@ -2315,7 +2325,7 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
     end
     local t1 = makeText(hackOv.tree, "// BODKA ROOT_OVERRIDE // HACK MODE", math.floor(19 * u), HACK_NEON_GRN)
     if t1 then addToCanvas(hackOv.canvas, t1, px + math.floor(16 * u), py + math.floor(12 * u)) end
-    local t2 = makeText(hackOv.tree, "الأسهم (فوق/تحت) للاختيار · Enter للتنفيذ · F3 للإزالة", math.floor(13 * u), HACK_NEON_CYN)
+    local t2 = makeText(hackOv.tree, "الأسهم (↑/↓) للاختيار · Enter للتنفيذ · F3 أو END للإزالة", math.floor(13 * u), HACK_NEON_CYN)
     if t2 then addToCanvas(hackOv.canvas, t2, px + math.floor(16 * u), py + math.floor(42 * u)) end
 
     -- Render all 13 hacker rows cleanly
@@ -2347,7 +2357,7 @@ function M.tickHackOverlay(hackState, callbacks, inputs)
     end
 
     -- Footer indicator
-    local ft = makeText(hackOv.tree, "STATUS: ACTIVE | PRESS [F3] TO WIPE & EXIT", math.floor(13 * u), HACK_NEON_RED)
+    local ft = makeText(hackOv.tree, "STATUS: ACTIVE | PRESS [F3] OR [END] TO WIPE & EXIT", math.floor(13 * u), HACK_NEON_RED)
     if ft then addToCanvas(hackOv.canvas, ft, px + math.floor(18 * u), py + ph - math.floor(30 * u)) end
 end
 

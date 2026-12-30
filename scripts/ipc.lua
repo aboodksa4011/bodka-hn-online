@@ -169,11 +169,10 @@ function M.oidMatch(a, b)
     if sa == "" or sb == "" then return false end
     if sa == sb then return true end
     if M.shortOid(sa) == M.shortOid(sb) then return true end
-    if (#sa >= 8 and #sb >= 8) and (sa:sub(1, 8) == sb:sub(1, 8)) then return true end
     return false
 end
 
-M.MOD_VERSION = "3.4.0"
+M.MOD_VERSION = "3.5.0"
 
 -- Single ultra-fast (~0.03ms) per-frame exchange
 function M.tick(keyMode, pose)
@@ -269,12 +268,21 @@ function M.tick(keyMode, pose)
     return res
 end
 
--- Profile persistence (%LOCALAPPDATA%\HelloNeighbor\bodka-hn-profile.txt)
+-- Profile persistence (%LOCALAPPDATA%\HelloNeighbor\bodka-hn-profile.txt) — zero mid-game cmd.exe spawns!
+local cachedProfilePath = nil
 local function profilePath()
+    if cachedProfilePath then return cachedProfilePath end
     local base = os.getenv("LOCALAPPDATA") or "."
     local dir = base .. "\\HelloNeighbor"
-    os.execute('mkdir "' .. dir .. '" >nul 2>&1')
-    return dir .. "\\bodka-hn-profile.txt"
+    local path = dir .. "\\bodka-hn-profile.txt"
+    local probe = io.open(path, "r")
+    if probe then
+        probe:close()
+    else
+        os.execute('mkdir "' .. dir .. '" >nul 2>&1')
+    end
+    cachedProfilePath = path
+    return path
 end
 
 local function randomHex(n)

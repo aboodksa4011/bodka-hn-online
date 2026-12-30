@@ -505,6 +505,7 @@ end
 -- Adjust local player movement physics (walk speed, jump height, lunar gravity!)
 local baseJumpZ = nil
 local baseGrav  = nil
+local hackFlyActive = false
 function M.setLocalPhysics(maxWalkSpeed, jumpMult)
     local p = M.localPlayer()
     if not p then return end
@@ -521,10 +522,13 @@ function M.setLocalPhysics(maxWalkSpeed, jumpMult)
             end
             if maxWalkSpeed and maxWalkSpeed > 50 then
                 cm.MaxWalkSpeed = maxWalkSpeed
+                if hackFlyActive then cm.MaxFlySpeed = math.max(1250.0, maxWalkSpeed * 1.6) end
             end
             local jm = tonumber(jumpMult) or 1.0
             cm.JumpZVelocity = baseJumpZ * jm
-            cm.GravityScale  = (jm > 1.8) and (baseGrav * 0.55) or ((jm > 1.2) and (baseGrav * 0.80) or baseGrav)
+            if not hackFlyActive then
+                cm.GravityScale  = (jm > 1.8) and (baseGrav * 0.55) or ((jm > 1.2) and (baseGrav * 0.80) or baseGrav)
+            end
         end
     end)
 end
@@ -1130,8 +1134,39 @@ local function stopLocalSosedAI(s)
                 s.ScannerComponent:SetActive(false, false)
             end
         end)
+        pcall(function()
+            if isValidObj(s.CharacterMovement) then
+                s.CharacterMovement:SetMovementMode(0) -- MOVE_None prevents gravity jitter on Guest!
+            end
+        end)
     end)
     sosedAiStopped = true
+end
+
+function M.restoreLocalSosedAI()
+    if not sosedAiStopped then return end
+    sosedAiStopped = false
+    sosedAnimPath = ""
+    local s = getCachedSosed()
+    if not isValidObj(s) or sosedPvpHidden then return end
+    pcall(function() s:SetFreeze(false) end)
+    pcall(function()
+        if isValidObj(s.CharacterMovement) then
+            s.CharacterMovement:SetMovementMode(1) -- MOVE_Walking
+        end
+    end)
+    pcall(function()
+        if isValidObj(s.ScannerComponent) then
+            s.ScannerComponent:SetActive(true, false)
+        end
+    end)
+    pcall(function()
+        local ctrl = s:GetController()
+        if isValidObj(ctrl) and isValidObj(ctrl.BrainComponent) then
+            ctrl.BrainComponent:RestartLogic()
+        end
+    end)
+    ipc.log("Restored local AI Neighbor cleanly (Authority / Solo transition)!")
 end
 
 -- In PvP / Hide & Seek Mode: freeze & park AI Neighbor SAFELY ABOVE KillZ (Z=+500, MOVE_None)
@@ -1629,6 +1664,8 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
         local s = getCachedSosed()
         if isValidObj(s) then
             if isWorldAuthority then
+                -- If we were previously a Guest, immediately restore local AI Neighbor brain & walking!
+                if sosedAiStopped then M.restoreLocalSosedAI() end
                 -- Smart 2-Player Co-op Neighbor Awareness (enabled when aiMode == "SMART"):
                 -- Let AI Neighbor detect, chase & catch REMOTE friends inside/near the house too!
                 if aiMode == "SMART" and peersInSameMap and #peersInSameMap > 0 and (now - lastAiRetarget >= 0.30) then
@@ -1863,22 +1900,26 @@ function M.tickWorldSync(isWorldAuthority, isPvpMode, myOid, dt, peersInSameMap,
 end
 
 -- ============================================================================
--- BODKA SECRET HACKER / ADMIN SANDBOX POWERS (v3.4.0 — 100% GC-Safe!)
+-- BODKA SECRET HACKER / ADMIN SANDBOX POWERS (v3.5.0 — 100% GC-Safe & Synced!)
 -- ============================================================================
-function M.setHackFly(enabled)
+function M.setHackFly(enabled, forceApply)
+    hackFlyActive = (enabled == true)
     local p = M.localPlayer()
     if not p then return false end
     local ok = pcall(function()
         local cm = p.CharacterMovement
         if isValidObj(cm) then
             if enabled then
-                cm:SetMovementMode(5) -- MOVE_Flying
-                cm.MaxFlySpeed = 1250.0
-                cm.BrakingDecelerationFlying = 2400.0
+                local curMode = tonumber(cm.MovementMode) or 1
+                if forceApply or curMode ~= 5 then
+                    cm:SetMovementMode(5) -- MOVE_Flying
+                end
+                cm.MaxFlySpeed = 1400.0
+                cm.BrakingDecelerationFlying = 2600.0
                 cm.GravityScale = 0.0
             else
                 cm:SetMovementMode(1) -- MOVE_Walking
-                cm.GravityScale = 1.0
+                cm.GravityScale = baseGrav or 1.0
             end
         end
     end)
@@ -1913,28 +1954,36 @@ function M.hackLaunchSelf(vz, vx, vy)
     return true
 end
 
-function M.hackBombProps(cx, cy, cz)
+function M.hackBombProps(cx, cy, cz, broadcast)
     local count = 0
     M.playSound2DSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", 1.5, 0.72)
     M.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_scare_1_Cue.sosed_scare_1_Cue", 1.2, 0.85)
     pcall(function()
-        indexWorldObjectsOnce()
-        for _, ent in pairs(flatActorCache) do
-            if isValidObj(ent.obj) and count < 28 then
-                local okL, loc = pcall(function() return ent.obj:K2_GetActorLocation() end)
-                if okL and loc then
+        local fc = ensureFlatCache()
+        local myHeld = nil
+        pcall(function()
+            local p = M.localPlayer()
+            if p then myHeld = p:GetHoldingItem() end
+        end)
+        local myHeldAddr = isValidObj(myHeld) and objAddr(myHeld) or 0
+        for k, fa in pairs(fc) do
+            if isValidObj(fa) and count < 28 and (myHeldAddr == 0 or objAddr(fa) ~= myHeldAddr) then
+                local okL, loc = pcall(function() return fa:K2_GetActorLocation() end)
+                if okL and loc and loc.Z > -5000.0 then
                     local dx = loc.X - (cx or loc.X)
                     local dy = loc.Y - (cy or loc.Y)
                     local d = math.sqrt(dx * dx + dy * dy)
-                    if d <= 1600.0 then
+                    if d <= 1800.0 then
+                        local nx = loc.X + math.random(-320, 320)
+                        local ny = loc.Y + math.random(-320, 320)
+                        local nz = loc.Z + math.random(240, 680)
                         local hit = {}
                         pcall(function()
-                            ent.obj:K2_SetActorLocation({
-                                X = loc.X + (math.random(-260, 260)),
-                                Y = loc.Y + (math.random(-260, 260)),
-                                Z = loc.Z + math.random(220, 620),
-                            }, false, hit, true)
+                            fa:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, hit, true)
                         end)
+                        if broadcast and count < 12 then
+                            ipc.sendEvent(string.format("OBJ:%s:%.1f:%.1f:%.1f:0", k, nx, ny, nz))
+                        end
                         count = count + 1
                     end
                 end
@@ -1944,7 +1993,7 @@ function M.hackBombProps(cx, cy, cz)
     return count
 end
 
-function M.hackChaosHouse()
+function M.hackChaosHouse(broadcast)
     M.playSound2DSafe("/Game/Sounds/cutscenes/Act1/glass_break_Cue.glass_break_Cue", 1.4, 0.9)
     M.playSound2DSafe("/Game/Sounds/Sosed/Animations/sosed_laugh_1_Cue.sosed_laugh_1_Cue", 1.3, 0.95)
     local hits = 0
@@ -1953,11 +2002,14 @@ function M.hackChaosHouse()
         for k, ent in pairs(doorCache) do
             if isValidObj(ent.obj) then
                 pcall(function()
-                    local st = tonumber(ent.obj:GetDoorState()) or 0
-                    local nxt = (st == 0) and 1 or 0
+                    local st = tonumber(ent.obj:GetDoorState()) or 2
+                    local nxt = (st == 2) and 1 or 2
+                    ent.obj:SetBlock(false)
                     ent.obj:SetDoorState(nxt)
                     ent.state = nxt
-                    ipc.sendEvent(string.format("DR:%s:%d", k, nxt))
+                    ent.blk = 0
+                    ent.quietUntil = os.clock() + 1.5
+                    if broadcast then ipc.sendEvent(string.format("DR:%s:%d:0", k, nxt)) end
                     hits = hits + 1
                 end)
             end
@@ -1966,19 +2018,31 @@ function M.hackChaosHouse()
             if isValidObj(ent.obj) then
                 pcall(function()
                     ent.obj.bCrashed1 = true
-                    if isValidObj(ent.obj.GlassMesh1) then ent.obj.GlassMesh1:SetVisibility(false, true) end
+                    if isValidObj(ent.obj.GlassMesh1) then
+                        ent.obj.GlassMesh1:SetVisibility(false, true)
+                        ent.obj.GlassMesh1:SetCollisionEnabled(0)
+                    end
                     ent.crashed = 1
-                    ipc.sendEvent(string.format("WN:%s:1:%d", k, ent.boarded or 0))
+                    ent.quietUntil = os.clock() + 1.5
+                    if broadcast then ipc.sendEvent(string.format("WN:%s:1:%d", k, ent.boarded or 0)) end
                     hits = hits + 1
                 end)
             end
         end
         for k, ent in pairs(lockCache) do
-            if isValidObj(ent.obj) then
+            if isValidObj(ent.obj) and ent.opened ~= 1 then
                 pcall(function()
-                    ent.obj:Open()
+                    pcall(function() ent.obj:OnChange() end)
+                    pcall(function()
+                        if isValidObj(ent.obj.m_pSetEditorDoor) then
+                            ent.obj.m_pSetEditorDoor:SetBlock(false)
+                        end
+                    end)
+                    pcall(function() ent.obj:SetActorHiddenInGame(true) end)
+                    pcall(function() ent.obj:SetActorEnableCollision(false) end)
                     ent.opened = 1
-                    ipc.sendEvent(string.format("LK:%s:1", k))
+                    ent.quietUntil = os.clock() + 2.0
+                    if broadcast then ipc.sendEvent(string.format("LK:%s:1", k)) end
                     hits = hits + 1
                 end)
             end
@@ -1994,6 +2058,9 @@ function M.hackTeleportNeighborTo(x, y, z)
         local hit = {}
         s:K2_SetActorLocation({ X = x, Y = y, Z = (z or 0) + 100.0 }, false, hit, true)
     end)
+    if ok then
+        sosedTarget = { x = x, y = y, z = (z or 0) + 100.0, yaw = 0, vx = 0, vy = 0, spd = 0, st = 0, t = os.clock() }
+    end
     return ok == true
 end
 

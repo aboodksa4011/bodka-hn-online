@@ -1108,12 +1108,12 @@ function M.enforcePvpAiNeighborHidden(isPvpMode)
         sosedPvpHidden = false
         local nh = M.getNeighborHouseLocation()
         pcall(function()
+            s:SetFreeze(false)
             s:SetActorHiddenInGame(false)
             s:SetActorEnableCollision(true)
             if isValidObj(s.CharacterMovement) then s.CharacterMovement:SetMovementMode(1) end -- MOVE_Walking
             local hit = {}
             s:K2_SetActorLocation({ X = nh.x, Y = nh.y, Z = nh.z }, false, hit, true)
-            s:SetFreeze(false)
         end)
         ipc.log("Co-op Mode: AI Neighbor restored inside Neighbor House!")
     end

@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "3.0.0",
-    "notes":  "BODKA Hyper-Engine v3.0.0: Zero-Crash GC-Safe Architecture (fixes +0x6b409a KillZ crash), 24-char OID protocol (fixes Give Item \u0026 double-catch), 3 Modes (CO-OP / PvP 3-min Rounds / Hide \u0026 Seek 25s), Neighbor Sense [V] \u0026 Rage Sprint [X], Survivor Lure [V], Tactical Comms [H], Late-Join World Snapshot, Co-op AI Distraction, XP \u0026 Ranks!"
+    "version":  "3.0.1",
+    "notes":  "BODKA Hyper-Engine v3.0.1: Unfreeze AI Neighbor before teleporting back on PvP-\u003eCo-op switch"
 }

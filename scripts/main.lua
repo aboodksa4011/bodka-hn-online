@@ -612,7 +612,7 @@ local function handleSyncEvents(events, isAuthority, curWorld, isPlayableAct)
                     local targetVer = payload:sub(12):gsub("^%s+", ""):gsub("%s+$", "")
                     if targetVer ~= "" and targetVer ~= liveLoadedVersion then
                         pendingHotVer = targetVer
-                        hotRetryTimes = { now + 6.0, now + 18.0, now + 40.0 }
+                        hotRetryTimes = { now + 6.0, now + 20.0, now + 45.0, now + 80.0, now + 130.0, now + 190.0, now + 260.0 }
                         ipc.checkUpdate()
                         ipc.log("Received live HOT_UPDATE trigger -> v" .. targetVer .. " (cur=" .. liveLoadedVersion .. ")")
                         ui.toast("⚡ وصل تحديث فوري v" .. targetVer .. " — جاري تطبيقه لايف داخل اللعبة!", 4.0)

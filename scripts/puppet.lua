@@ -2124,7 +2124,10 @@ local function moveSosedToward(s, ctrl, sloc, gx, gy, gz, wantSpd, curSpd, now)
             local pt = { X = gx, Y = gy, Z = gz }
             -- Clear focal override so bOrientRotationToMovement smoothly faces the actual NavMesh walking direction!
             pcall(function() ctrl:ClearFocus(2) end)
-            local navSys = StaticFindObject("/Script/Engine.Default__NavigationSystem")
+            local navSys = StaticFindObject("/Script/AIModule.Default__AIBlueprintHelperLibrary")
+            if not isValidObj(navSys) then
+                navSys = StaticFindObject("/Script/NavigationSystem.Default__NavigationSystemV1")
+            end
             if not isValidObj(navSys) then
                 navSys = StaticFindObject("/Script/NavigationSystem.Default__NavigationSystem")
             end

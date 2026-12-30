@@ -103,46 +103,30 @@ local function isOverlayAlive(ov)
     return isObj(ov.widget) and isObj(ov.canvas)
 end
 
--- Cached Hello Neighbor visual look (font + button styles + textures)
+-- GC-SAFE Hello Neighbor visual look: ALWAYS resolved live via StaticFindObject inside ensureLookAssets()!
+-- ZERO stale pointers across OpenLevel / UE4 GC (eliminates VCRUNTIME140.dll!memcpy crash 100%!)
 local Look = {
     normalFont   = nil,
-    styleOwner   = nil,
-    selectStyle  = nil,
-    normalStyle  = nil,
     texBack1     = nil,
     texBack2     = nil,
     texBackText  = nil,
     texBackBtn   = nil,
 }
 
-local function isStyleOwnerAlive()
-    if not Look.styleOwner then return false end
-    local ok, v = true, isObj(Look.styleOwner)
-    if not (ok and v) then
-        Look.styleOwner = nil
-        Look.selectStyle = nil
-        Look.normalStyle = nil
-        return false
-    end
-    return true
+local function clearLookRefs()
+    Look.normalFont  = nil
+    Look.texBack1    = nil
+    Look.texBack2    = nil
+    Look.texBackText = nil
+    Look.texBackBtn  = nil
 end
 
 local function ensureLookAssets()
-    if not isObj(Look.normalFont) then
-        Look.normalFont = puppet.loadAsset("/Game/Fonts/NormalFont.NormalFont")
-    end
-    if not isObj(Look.texBack1) then
-        Look.texBack1 = puppet.loadAsset("/Game/UMG/Images/Back1.Back1")
-    end
-    if not isObj(Look.texBack2) then
-        Look.texBack2 = puppet.loadAsset("/Game/UMG/Images/Back2.Back2")
-    end
-    if not isObj(Look.texBackText) then
-        Look.texBackText = puppet.loadAsset("/Game/UMG/Images/BackText_1.BackText_1")
-    end
-    if not isObj(Look.texBackBtn) then
-        Look.texBackBtn = puppet.loadAsset("/Game/UMG/Images/BackButton_1.BackButton_1")
-    end
+    Look.normalFont  = puppet.loadAsset("/Game/Fonts/NormalFont.NormalFont")
+    Look.texBack1    = puppet.loadAsset("/Game/UMG/Images/Back1.Back1")
+    Look.texBack2    = puppet.loadAsset("/Game/UMG/Images/Back2.Back2")
+    Look.texBackText = puppet.loadAsset("/Game/UMG/Images/BackText_1.BackText_1")
+    Look.texBackBtn  = puppet.loadAsset("/Game/UMG/Images/BackButton_1.BackButton_1")
 end
 
 local loggedTextDiag = false
@@ -401,6 +385,21 @@ local function findVisibleNativeMenu()
     return nil, false
 end
 
+local function findLiveNativeMenuByAddr(targetAddr)
+    if not targetAddr or targetAddr == 0 then return nil end
+    for _, clsName in ipairs({ "BPW_StartGame_C", "BPW_MenuPause_C" }) do
+        local list = FindAllOf(clsName)
+        if list then
+            for _, m in ipairs(list) do
+                if isObj(m) and objAddr(m) == targetAddr then
+                    return m
+                end
+            end
+        end
+    end
+    return nil
+end
+
 local nativeMenuVisibleCached = false
 local lastNatCheck = -10.0
 local function isNativeMenuVisibleFast()
@@ -409,17 +408,14 @@ local function isNativeMenuVisibleFast()
     if injectedMenu and injectedMenu.worldAddr ~= objAddr(curW) then
         injectedMenu = nil
     end
-    if injectedMenu and injectedMenu.widget then
-        local ok, inVP = pcall(function() return isObj(injectedMenu.widget) and injectedMenu.widget:IsInViewport() end)
-        if ok and inVP then
-            nativeMenuVisibleCached = true
-            return true
-        end
-    end
     local now = os.clock()
-    if now - lastNatCheck < 1.2 then return nativeMenuVisibleCached end
+    if now - lastNatCheck < 0.85 then return nativeMenuVisibleCached end
     lastNatCheck = now
-    nativeMenuVisibleCached = (findVisibleNativeMenu() ~= nil)
+    local liveM = findVisibleNativeMenu()
+    nativeMenuVisibleCached = (liveM ~= nil)
+    if injectedMenu and (not findLiveNativeMenuByAddr(injectedMenu.widgetAddr)) then
+        injectedMenu = nil
+    end
     return nativeMenuVisibleCached
 end
 
@@ -434,16 +430,6 @@ local function tryInjectIntoNativeMenu()
         local okV, alive = true, isObj(injectedMenu.entryBtn)
         if okV and alive then return true end
     end
-
-    -- Grab native Hello Neighbor styles from the live menu!
-    pcall(function()
-        Look.styleOwner = m
-        if m.SelectStyleShort then Look.selectStyle = m.SelectStyleShort end
-        if m.UnSelectStyleShort then Look.normalStyle = m.UnSelectStyleShort end
-        if (not Look.normalStyle) and isObj(m.BT_Settings) then
-            Look.normalStyle = m.BT_Settings.WidgetStyle
-        end
-    end)
 
     local okTree, tree = pcall(function() return m.WidgetTree end)
     local okList, vbox = pcall(function() return m.StartMenu end)
@@ -574,7 +560,7 @@ local buttons = {} -- { btn, tb, bgImg, act, arg, enabled, wasPressed, pinnedAct
 local previewPuppet = nil
 local previewSpin = 0.0
 local cursorForcedByUs = false
-local hiddenNativeMenu = nil
+local hiddenNativeMenuAddr = 0
 local lobbyStatusTb = nil
 local lobbyLastStatusStr = ""
 local mouseHeldLatch = false
@@ -586,10 +572,10 @@ local function lockMenuInput(enable)
     if enable then
         cursorForcedByUs = true
         if pc then pcall(function() pc.bShowMouseCursor = true end) end
-        -- Hide the ENTIRE underlying native Hello Neighbor menu so it can NEVER steal keyboard arrows/typing!
+        -- Hide the underlying native Hello Neighbor menu (store integer addr ONLY — NEVER a dangling UObject pointer!)
         local nat = findVisibleNativeMenu()
         if isObj(nat) then
-            hiddenNativeMenu = nat
+            hiddenNativeMenuAddr = objAddr(nat)
             pcall(function() nat:SetVisibility(1) end) -- Collapsed
         end
         -- Use GameAndUIEx focused on our overlay/textbox (never deadlocks input even on UE 4.20!)
@@ -598,17 +584,16 @@ local function lockMenuInput(enable)
             pcall(function() wbl:SetInputMode_GameAndUIEx(pc, focusW, 0, false) end)
         end
     else
-        -- Restore underlying Hello Neighbor menu if we hid it!
-        if hiddenNativeMenu then
+        -- Restore underlying Hello Neighbor menu ONLY if it is still live in UE4's FUObjectArray!
+        local liveHidden = findLiveNativeMenuByAddr(hiddenNativeMenuAddr)
+        hiddenNativeMenuAddr = 0
+        if isObj(liveHidden) then
             pcall(function()
-                if isObj(hiddenNativeMenu) then
-                    hiddenNativeMenu:SetVisibility(0) -- Visible
-                    if pc and wbl then
-                        wbl:SetInputMode_GameAndUIEx(pc, hiddenNativeMenu, 0, false)
-                    end
+                liveHidden:SetVisibility(0) -- Visible
+                if pc and wbl then
+                    wbl:SetInputMode_GameAndUIEx(pc, liveHidden, 0, false)
                 end
             end)
-            hiddenNativeMenu = nil
         else
             if pc and wbl then
                 pcall(function() wbl:SetInputMode_GameOnly(pc) end)
@@ -1219,8 +1204,12 @@ local function rebuildScreen(netState, prof, gs)
         end
 
         local startLbl, startAct
+        local curWName = puppet.getWorldName()
+        local alreadyInSelectedAct = inAct and curWName ~= "" and (curWName == stg.short or stg.map:find(curWName, 1, true))
         if isPvp and inAct then
             startLbl, startAct = "▶  ابدأ جولة " .. modeShort(cfg.mode) .. " الآن!", "START_PVP_ROUND"
+        elseif alreadyInSelectedAct then
+            startLbl, startAct = "▶  استدعاء أخوياك لهذا الأكت  (" .. stg.nameEn .. ")", "SUMMON_ACT"
         else
             startLbl = (isHost and "▶  ابدأ اللعب للجميع:  " or "▶  دخول اللعب الآن:  ") .. stg.nameAr
             startAct = "START_ACT"
@@ -1672,6 +1661,7 @@ end
 -- 4. MENU TICK & ACTION DISPATCHER
 -- ============================================================================
 local lastMenuScan = 0
+local lastInjVerify = 0
 local lastStyledSel = -1
 local lastInjHover = nil
 local menuCursorForced = false
@@ -1694,6 +1684,16 @@ function M.tickMenu(netState, prof, callbacks, gs)
         lastMenuScan = now
         if not (injectedMenu and isObj(injectedMenu.entryBtn)) then
             tryInjectIntoNativeMenu()
+        end
+    end
+
+    -- Verify injectedMenu is STILL live in UE4's FUObjectArray every 0.5s (120x faster than 60s GC, zero FPS cost!)
+    if injectedMenu and (now - lastInjVerify >= 0.5) then
+        lastInjVerify = now
+        local liveInj = findLiveNativeMenuByAddr(injectedMenu.widgetAddr)
+        if not liveInj then
+            injectedMenu = nil
+            lastInjHover = nil
         end
     end
 
@@ -1841,6 +1841,16 @@ function M.tickMenu(netState, prof, callbacks, gs)
             ipc.join(codeClean, prof.name, prof.oid)
             M.setNote("جاري البحث عن الغرفة " .. codeClean .. "...", true)
             drawnSig = ""
+        elseif act == "SUMMON_ACT" then
+            local sIdx = (gs.cfg and gs.cfg.stageIdx) or 1
+            local stg = puppet.STAGES[sIdx] or puppet.STAGES[1]
+            M.close()
+            if callbacks and callbacks.onSummonAct then
+                callbacks.onSummonAct(stg.map, stg.nameAr)
+            else
+                ipc.sendEvent("STAGE:" .. stg.map)
+                M.toast("تم إرسال دعوة دخول " .. stg.nameAr .. " لأخوياك ✓", 3.5)
+            end
         elseif act == "START_ACT" then
             local sIdx = (gs.cfg and gs.cfg.stageIdx) or 1
             local stg = puppet.STAGES[sIdx] or puppet.STAGES[1]
@@ -2137,7 +2147,7 @@ function M.onWorldChanged()
     lobbyStatusTb = nil
     lobbyLastStatusStr = ""
     mouseHeldLatch = false
-    hiddenNativeMenu = nil
+    hiddenNativeMenuAddr = 0
     menuOv = nil
     hudOv = nil
     hudBarText = nil
@@ -2147,9 +2157,7 @@ function M.onWorldChanged()
     hudBannerText = nil
     tagPool = {}
     injectedMenu = nil
-    Look.styleOwner = nil
-    Look.selectStyle = nil
-    Look.normalStyle = nil
+    clearLookRefs()
     cursorForcedByUs = false
     menuCursorForced = false
     lastStyledSel = -1

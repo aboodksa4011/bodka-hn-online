@@ -5,6 +5,6 @@
                   "ui.lua",
                   "main.lua"
               ],
-    "version":  "3.1.1",
-    "notes":  "v3.1.1 Zero-Flicker Lobby Ping Update, Single-Edge Mouse Click Latch + LMB Hook, Zero TextBox Refocus Bug, Profile Always in Lobby, Rock-Solid Guest AI Lock"
+    "version":  "3.2.0",
+    "notes":  "v3.2.0 Rock-Solid Final: Fix Chunk-1 UWorld/Reload Flip-Flop \u0026 w=0_pc=1, Zero GC Dangling Asset Pointers (Fixes VCRUNTIME140 memcpy Crash), Smart Summon-Without-Self-Reload in Lobby"
 }

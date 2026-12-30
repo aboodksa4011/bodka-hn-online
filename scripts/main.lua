@@ -668,9 +668,14 @@ local function tickGameThread()
         return
     end
 
-    -- Detect world / level transition cleanly (even Act1->Act1 restart!)
+    -- Detect world / level transition cleanly (NEVER treat transient empty curWorld during load as a fake 'Menu' change!)
     local curWorld = puppet.getWorldName()
     local curWorldAddr = puppet.objAddr(puppet.getWorld())
+    if curWorld == "" then
+        local net = ipc.tick(0, nil)
+        if net then lastNetState = net end
+        return
+    end
     if curWorld ~= lastWorldName or (curWorldAddr ~= 0 and lastWorldAddr ~= 0 and curWorldAddr ~= lastWorldAddr) then
         ipc.log("World changed: '" .. lastWorldName .. "' -> '" .. curWorld .. "'")
         lastWorldName = curWorld
@@ -707,8 +712,8 @@ local function tickGameThread()
         wpKeyCount = wpKeyCount + #net.inputs
     end
 
-    -- Write local-only mod self-test report once at boot
-    if (not diagSentBoot) and now >= diagStartAt and curWorld ~= "" then
+    -- Write local-only mod self-test report once settled on Start or a playable Act (never transient Menu!)
+    if (not diagSentBoot) and now >= diagStartAt and curWorld ~= "" and curWorld ~= "Menu" then
         diagSentBoot = true
         writeLocalDiagReport(curWorld)
     end
@@ -1015,6 +1020,15 @@ local function tickGameThread()
                 gameState.catchScore or 0
             ))
             if isPlayableAct then applyPvpRoundSpawn(os.clock()) else pvpNeedSpawnSetup = true end
+        end,
+        onSummonAct = function(mapName, nameAr)
+            broadcastRoomConfig()
+            ipc.sendEvent("STAGE:" .. mapName)
+            if gameState.isAuthority and isPlayableAct then
+                puppet.broadcastWorldSnapshot()
+            end
+            if isPlayableAct then puppet.forceResendHeld(prof.oid) end
+            ui.toast("تم استدعاء أخوياك إلى " .. tostring(nameAr or mapName) .. " ومزامنة العالم ✓", 4.0)
         end,
         onStartAct = function(mapName, nameAr)
             levelTransitionUntil = os.clock() + 3.5

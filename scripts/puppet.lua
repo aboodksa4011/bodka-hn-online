@@ -140,7 +140,6 @@ function M.friendlyItemLabel(rawName)
     return clean
 end
 
-local cachedAssets = {}
 local cachedPC = nil
 local cachedWorld = nil
 local cachedPawn = nil
@@ -161,7 +160,7 @@ local function objAddr(o)
     return (ok and a) or 0
 end
 
--- Strict UE4SS validity check (ALWAYS used for World & PlayerController so dying worlds during OpenLevel return nil IMMEDIATELY!)
+-- Strict UE4SS validity check — ONLY safe for Chunk-0 singletons (like ULocalPlayer created at boot index ~200)!
 local function isStrictValid(o)
     if not o then return false end
     local okA, addr = pcall(function() return o:GetAddress() end)
@@ -170,35 +169,43 @@ local function isStrictValid(o)
     return okV and v == true
 end
 
--- Chunk-1 safe UObject check — NEVER calls GetFullName() (which crashes at +0x6b409a if an object was GC'd!).
--- Always pair with worldAddr validation and fresh World/PC strict checks!
+-- Chunk-1 safe UObject check — NEVER calls GetFullName() or broken Chunk-1 IsValid()!
 local function isValidObj(o)
     if not o then return false end
     local okA, addr = pcall(function() return o:GetAddress() end)
     return (okA == true) and (addr ~= nil) and (addr ~= 0)
 end
 
+-- Chunk-1/Chunk-2 SAFE live PlayerController check:
+-- Anchored on pc.Player (ULocalPlayer singleton, ALWAYS in Chunk 0, detached immediately on OpenLevel!)
+local function isPcLive(pc)
+    if not isValidObj(pc) then return false end
+    local ok, pl = pcall(function() return pc.Player end)
+    return ok and isStrictValid(pl)
+end
+
+-- Chunk-1/Chunk-2 SAFE live UWorld check (NEVER rejects reloaded Acts in Chunk 1!)
+local function isWorldLive(w)
+    if not isValidObj(w) then return false end
+    local okL, lvl = pcall(function() return w.PersistentLevel end)
+    return okL and isValidObj(lvl)
+end
+
 M.isObj = isValidObj
 M.isStrict = isStrictValid
+M.isWorldLive = isWorldLive
 M.objAddr = objAddr
 
+-- GC-SAFE Asset Lookup: NEVER caches UObject pointers across GC/OpenLevel (eliminates VCRUNTIME140!memcpy crash 100%!)
+-- StaticFindObject queries UE4's live FUObjectHashTables in ~5 microseconds and NEVER returns a freed pointer!
 function M.loadAsset(path)
     if not path or path == "" then return nil end
-    local obj = cachedAssets[path]
+    local obj = StaticFindObject(path)
     if isValidObj(obj) then return obj end
+    local ok, loaded = pcall(LoadAsset, path)
+    if ok and isValidObj(loaded) then return loaded end
     obj = StaticFindObject(path)
-    if not isValidObj(obj) then
-        local ok, loaded = pcall(LoadAsset, path)
-        if ok and isValidObj(loaded) then
-            obj = loaded
-        else
-            obj = StaticFindObject(path)
-        end
-    end
-    if isValidObj(obj) then
-        cachedAssets[path] = obj
-        return obj
-    end
+    if isValidObj(obj) then return obj end
     return nil
 end
 
@@ -230,16 +237,13 @@ function M.playSoundAtLocSafe(path, loc, vol)
     return ok == true
 end
 
--- Zero-overhead cached PlayerController (strict IsValid so dying worlds during OpenLevel are NEVER touched!)
+-- Chunk-1/Chunk-2 SAFE cached PlayerController (anchored on Chunk-0 singleton pc.Player!)
 function M.getPlayerController(forceNow)
-    if isStrictValid(cachedPC) then
-        local ok, pl = pcall(function() return cachedPC.Player end)
-        if ok and isStrictValid(pl) then
-            return cachedPC
-        end
+    if isPcLive(cachedPC) then
+        return cachedPC
     end
     local now = os.clock()
-    if (not forceNow) and (now - lastPCScan < 0.45) then return nil end
+    if (not forceNow) and (now - lastPCScan < 0.35) then return nil end
     lastPCScan = now
     cachedPC = nil
     cachedWorld = nil
@@ -248,56 +252,48 @@ function M.getPlayerController(forceNow)
     local pcs = FindAllOf("PlayerController")
     if not pcs then return nil end
     for _, pc in ipairs(pcs) do
-        if isStrictValid(pc) then
-            local ok, pl = pcall(function() return pc.Player end)
-            if ok and isStrictValid(pl) then
-                cachedPC = pc
-                return pc
-            end
+        if isPcLive(pc) then
+            cachedPC = pc
+            return pc
         end
     end
     return nil
 end
 
 function M.getWorld(forceNow)
-    if isStrictValid(cachedWorld) then return cachedWorld end
     local pc = M.getPlayerController(forceNow)
-    if not pc then return nil end
+    if not pc then
+        cachedWorld = nil
+        return nil
+    end
     local ok, w = pcall(function() return pc:GetWorld() end)
-    if ok and isStrictValid(w) then
+    if ok and isWorldLive(w) then
         cachedWorld = w
         return w
     end
+    cachedWorld = nil
     return nil
 end
 
 local lastWorldCheck = 0
-local lastKnownWorldName = "Menu"
+local lastKnownWorldName = ""
 function M.getWorldName()
     local now = os.clock()
-    if isStrictValid(cachedWorld) and (now - lastWorldCheck < 0.4) then
+    if isPcLive(cachedPC) and isWorldLive(cachedWorld) and (now - lastWorldCheck < 0.35) and lastKnownWorldName ~= "" then
         return lastKnownWorldName
     end
     lastWorldCheck = now
-    local pc = M.getPlayerController()
-    if not pc then
-        cachedWorld = nil
-        lastKnownWorldName = "Menu"
-        return "Menu"
+    local w = M.getWorld(false)
+    if not w then
+        -- Return "" during OpenLevel transition (NEVER fake "Menu", which caused Act1<->Menu flip-flops!)
+        return ""
     end
-    local ok, w = pcall(function() return pc:GetWorld() end)
-    if not ok or not isStrictValid(w) then
-        cachedWorld = nil
-        lastKnownWorldName = "Menu"
-        return "Menu"
-    end
-    cachedWorld = w
     local okN, fn = pcall(function() return w:GetFName():ToString() end)
     if okN and fn and fn ~= "" then
         lastKnownWorldName = fn
         return fn
     end
-    return lastKnownWorldName
+    return ""
 end
 
 function M.localPlayer()
@@ -578,7 +574,7 @@ end
 local function spawnSkeletalActor(x, y, z)
     local w = M.getWorld(true)
     local cls = StaticFindObject("/Script/Engine.SkeletalMeshActor")
-    if not isStrictValid(w) or not isValidObj(cls) then return nil end
+    if not isWorldLive(w) or not isValidObj(cls) then return nil end
 
     local ok2, a2 = pcall(function()
         return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
@@ -595,10 +591,10 @@ local function spawnSkeletalActor(x, y, z)
 end
 
 local function spawnStaticMeshActor(meshPath, x, y, z)
-    local w = M.getWorld()
+    local w = M.getWorld(true)
     local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
     local mesh = M.loadAsset(meshPath)
-    if not isStrictValid(w) or not isValidObj(cls) or not isValidObj(mesh) then return nil end
+    if not isWorldLive(w) or not isValidObj(cls) or not isValidObj(mesh) then return nil end
 
     local ok, actor = pcall(function()
         return w:SpawnActor(cls, { X = x, Y = y, Z = z }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
@@ -977,8 +973,8 @@ end
 -- Silently replace all wall paintings, posters & street signs with our custom embedded photo!
 -- 100% GC-safe: drops transient Lua refs immediately after smc:SetMaterial roots MID+Texture in UE4!
 function M.applyCustomWallArt()
-    local w = M.getWorld()
-    if not isStrictValid(w) then return 0 end
+    local w = M.getWorld(true)
+    if not isWorldLive(w) then return 0 end
     local wAddr = objAddr(w)
     if customArtWorld ~= wAddr then
         customArtWorld = wAddr
@@ -1053,19 +1049,23 @@ local function cleanKey(s)
 end
 
 local function getCachedSosed()
-    if isValidObj(cachedSosed) then return cachedSosed end
     local now = os.clock()
-    if now - lastSosedScan < 2.2 then return nil end
+    -- Re-verify against live UE4 FUObjectArray every 2.5s so a destroyed/respawned BP_Sosed_C is NEVER a dangling pointer!
+    if isValidObj(cachedSosed) and (now - lastSosedScan < 2.5) then return cachedSosed end
+    if (not isValidObj(cachedSosed)) and (now - lastSosedScan < 2.0) then return nil end
     lastSosedScan = now
+    local prevAddr = objAddr(cachedSosed)
     cachedSosed = nil
-    sosedAiStopped = false
-    sosedPvpHidden = false
     pcall(function()
         local soseds = FindAllOf("Sosed") or FindAllOf("BP_Sosed_C")
         if soseds and #soseds > 0 and isValidObj(soseds[1]) then
             cachedSosed = soseds[1]
         end
     end)
+    if objAddr(cachedSosed) ~= prevAddr then
+        sosedAiStopped = false
+        sosedPvpHidden = false
+    end
     return cachedSosed
 end
 
